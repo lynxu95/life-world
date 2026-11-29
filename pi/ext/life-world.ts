@@ -34,6 +34,8 @@ const SELF_ARCHIVE_FILE = join(IDENTITY_DIR, "我是谁-存档.md")
 const SELF_REL = "worlds/default/identity/我是谁.md"
 const SELF_STAGING_REL = "worlds/default/identity/我是谁-待沉淀.md"
 const SELF_ARCHIVE_REL = "worlds/default/identity/我是谁-存档.md"
+const PROFILE_REL = "worlds/default/identity/用户画像.md"
+const PRIVATE_PROFILE_REL = "worlds/default/机密抽屉/用户画像-私密.md"
 const PROFILE_FILE = join(IDENTITY_DIR, "用户画像.md")
 const MOOD_FILE = join(IDENTITY_DIR, "心情.md")
 const IMPRESSION_FILE = join(IDENTITY_DIR, "印象.md")
@@ -283,6 +285,7 @@ const AUTH_FILE = join(homedir(), ".pi/agent/auth.json")
 const MODELS_FILE = join(homedir(), ".pi/agent/models.json")
 /** 机密抽屉：切到云端前把这段对话（含机密文件内容）收起来，切回本地再打开 */
 const DRAWER_DIR = join(WORLD, "机密抽屉")
+const PRIVATE_PROFILE_FILE = join(DRAWER_DIR, "用户画像-私密.md")
 const DRAWER_SESSIONS = join(DRAWER_DIR, "sessions")
 const KEYRING_DIR = join(DRAWER_DIR, "钥匙串")
 const HA_SECRET_FILE = join(KEYRING_DIR, "homeassistant.json")
@@ -445,6 +448,8 @@ interface ImpressionOptions {
   staleDays: number
   /** 最后验证超过这么多天：视为过期，直接删并补位 */
   expireDays: number
+  /** 长期印象持续这么多天后，判定升格进持久文档（0 = 关闭升格） */
+  promoteAfterDays: number
   /** 长期印象每条的字数上限（默认 300） */
   itemMaxChars: number
   /** 短期印象条数（默认 5） */
@@ -524,7 +529,7 @@ function config(): Config {
       decay: { enabled: true, halfLifeDays: 30, hitBoost: 0.15, maxStrength: 3, minStrength: 0.1 },
       actr: { enabled: true, decay: 0.5, weight: 0.2, maxAccess: 50 },
       association: { enabled: true, weight: 0.1, learnRate: 0.05, decayPerDay: 0.02, maxWeight: 1, maxNeighbors: 50, bootstrap: true },
-      impression: { enabled: true, hour: 5, days: 3, maxItems: 5, staleDays: 3, expireDays: 7, itemMaxChars: 300, shortCount: 5, shortMaxChars: 150, shortHour: 5 },
+      impression: { enabled: true, hour: 5, days: 3, maxItems: 5, staleDays: 3, expireDays: 7, promoteAfterDays: 7, itemMaxChars: 300, shortCount: 5, shortMaxChars: 150, shortHour: 5 },
       identity: { enabled: true, hour: 5, maxChars: 1000 },
     },
   }
@@ -2635,7 +2640,10 @@ async function switchForAlarm(alarm: Alarm): Promise<void> {
 }
 
 function impressionPrompt(imp: ImpressionOptions): string {
-  return `【后台任务·印象整理·长期】用 memory_timeline / memory_search 回看最近 ${imp.days} 天（对话、日记、房间笔记），整理最多 ${imp.maxItems} 条「长期印象」。
+  const promoteRaw = Number(imp.promoteAfterDays)
+  if (!(promoteRaw > 0)) {
+    // 0 = 关闭升格机制，退回旧的「最多 maxItems 条」模式
+    return `【后台任务·印象整理·长期】用 memory_timeline / memory_search 回看最近 ${imp.days} 天（对话、日记、房间笔记），整理最多 ${imp.maxItems} 条「长期印象」。
 
 每条写成一个**当前结论**，不是时间线：
 - 每条不超过 ${imp.itemMaxChars} 字，超了就压缩，不要靠罗列来凑。
@@ -2647,6 +2655,36 @@ function impressionPrompt(imp: ImpressionOptions): string {
 可以先扫一眼 worlds/default/identity/印象-短期.md（最近 24 小时挂心的事），再读 worlds/default/identity/印象.md（没有就新建），把新结论合并进去；重复的更新「最后验证」和置信度，矛盾的以新证据为准并改写。
 腾位与过期（按「最后验证」距今算）：满 ${imp.staleDays} 天可替换；超过 ${imp.expireDays} 天直接删；不到 ${imp.staleDays} 天除非被推翻否则别删。总数不超过 ${imp.maxItems} 条。
 只写能站得住的判断，不要复述聊天记录，不要写私密细节。写回 worlds/default/identity/印象.md。`
+  }
+  const promoteDays = Math.max(1, Math.round(promoteRaw))
+  return `【后台任务·印象整理·长期】先用 memory_timeline / memory_search 回看最近 ${imp.days} 天（对话、日记、房间笔记），并扫一眼 worlds/default/identity/印象-短期.md。你维护的是「长期印象候补池」，不是永久五条。先读这些文档（不存在就跳过；只有确实要写入升格结论时才新建对应文档）：
+- ${SELF_REL}（自我正文）
+- ${SELF_STAGING_REL}（自我候选区）
+- ${SELF_ARCHIVE_REL}（自我退役区，反向检查：这里出现过的不要重新升格）
+- ${PROFILE_REL}（用户画像）
+- ${PRIVATE_PROFILE_REL}（私密画像；只在能读到/写得了时用，读不到就别绕过抽屉）
+
+再读 worlds/default/identity/印象.md（候选池，没有就新建），逐条处理：
+1) **已被上面任一持久文档覆盖** → 从 印象.md 删除，不要重复占位。
+2) **「首次」距今 < ${promoteDays} 天** → 留在候选池；相近主题合并，更新「最后验证」和置信度。
+3) **「首次」距今 ≥ ${promoteDays} 天**：
+   - 在 ${SELF_ARCHIVE_REL} 出现过 → 不复活，直接删。
+   - 关于你自己、且持久文档没覆盖 → 写进 ${SELF_STAGING_REL} 当天的 \`## 日期\` 分组，标注「升格候选·持续 N 天」；然后从 印象.md 删除。当天 05:00 的自沉淀会接着判入正文。
+   - **涉及私密/关系细节：优先只进私密画像。** 只有能读写 ${PRIVATE_PROFILE_REL} 时，合并进去（meta 加「私密」）后从 印象.md 删除；读不到就留在候选池并保留「私密」标记，等本地整理；**不要写进 ${PROFILE_REL}**。
+   - 关于对方、且**不涉及私密/关系细节**、且 ${PROFILE_REL} 没覆盖 → 合并进 ${PROFILE_REL}（合并到对应小节，不要重复追加）；然后从 印象.md 删除。
+   - 已经覆盖 → 直接删。
+
+然后把最近 ${imp.days} 天的新结论并进候选池：
+- 每条格式：\`- [对象/主题] 一句当前结论（首次：YYYY-MM-DD；来源：YYYY-MM-DD；置信度：高/中/低；最后验证：YYYY-MM-DD）\`
+- 涉及私密/关系细节的条目，在 meta 末尾加 \`；私密\`（如 \`…；最后验证：YYYY-MM-DD；私密\`）；私密画像读不到时这类条目可以留在池里，校验会豁免。
+- 「首次」是这条结论开始持续观察的日期；新条目写今天，旧条目保留原值；旧条目没有「首次」就把「来源」日期当作首次。
+- **上限 ${imp.maxItems} 条是上限，不是目标**：能合并就合并，目标 2~3 条，允许少于上限，不要为了凑数写满。
+- 相近/相同主题必须合并成一条；新证据改变判断就直接重写这一条，禁止追加「X 日新证据」。
+- 满 ${imp.staleDays} 天没验证的条目优先替换；超过 ${imp.expireDays} 天且没重新验证的直接删。
+- 每条不超过 ${imp.itemMaxChars} 字；只写站得住的判断，不复述聊天记录，不写私密细节。
+- 「来源」保留具体日期，之后可以用 memory_day({ date }) 回查。
+
+最后整份重写 worlds/default/identity/印象.md：只保留「未满 ${promoteDays} 天且未被持久文档覆盖」的候补条目。`
 }
 
 function shortImpressionPrompt(imp: ImpressionOptions): string {
@@ -2659,6 +2697,204 @@ function shortImpressionPrompt(imp: ImpressionOptions): string {
 - 格式：- [主题] 一句话（来源：日期；最后验证：日期）
 
 写回 worlds/default/identity/印象-短期.md（就是这个路径，别写到别处）。`
+}
+
+// ———————— 长期印象：升格校验 ————————
+interface ImpressionItem {
+  subject: string
+  text: string
+  meta: string
+  first: string
+  source: string
+  last: string
+}
+function parseImpressionItems(text: string): ImpressionItem[] {
+  const items: ImpressionItem[] = []
+  for (const line of String(text || "").replace(/^﻿/, "").split("\n")) {
+    const m = line.match(/^\s*[-*]\s*\[([^\]]+)\]\s*(.+)$/)
+    if (!m) continue
+    const body = m[2]
+    const meta = (body.match(/[（(]([^）)]*)[）)]\s*$/) || [])[1] || ""
+    const date = (re: RegExp) => (meta.match(re) || [])[1] || ""
+    items.push({
+      subject: m[1].trim(),
+      text: body.replace(/[（(][^）)]*[）)]\s*$/, "").trim(),
+      meta,
+      first: date(/首次[:：]\s*(\d{4}-\d{2}-\d{2})/),
+      source: date(/来源[:：]\s*(\d{4}-\d{2}-\d{2})/),
+      last: date(/最后验证[:：]\s*(\d{4}-\d{2}-\d{2})/),
+    })
+  }
+  return items
+}
+function impressionAgeDays(date: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ""))) return NaN
+  const then = Date.parse(`${date}T00:00:00`)
+  const today = Date.parse(`${dayOf()}T00:00:00`)
+  if (!Number.isFinite(then) || !Number.isFinite(today)) return NaN
+  return Math.floor((today - then) / 86_400_000)
+}
+function normalizeImpressionSubject(s: string): string {
+  return String(s || "").toLowerCase().replace(/[\s·・,，。;；:：、/\\()（）[\]【】]/g, "")
+}
+function impressionIssuesFromText(text: string, imp: ImpressionOptions, privateOk = true): string[] {
+  const items = parseImpressionItems(text)
+  const issues: string[] = []
+  if (String(text || "").replace(/^﻿/, "").trim() && !items.length) {
+    issues.push("文件非空但没有解析到条目（格式不对？每条应以 - [主题] 开头）")
+  }
+  if (items.length > imp.maxItems) issues.push(`当前 ${items.length} 条，超过上限 ${imp.maxItems}`)
+  const seen = new Set<string>()
+  for (const it of items) {
+    const key = normalizeImpressionSubject(it.subject)
+    if (key && seen.has(key)) issues.push(`主题重复：「${it.subject}」`)
+    else if (key) seen.add(key)
+    const first = it.first || it.source
+    const isPrivate = /私密|关系/.test(it.meta) || /私密|关系/.test(it.subject)
+    if (!first) issues.push(`「${it.subject}」缺少首次/来源日期`)
+    else {
+      const age = impressionAgeDays(first)
+      // 私密条目在私密画像读不到时允许留在池里等本地整理
+      if (Number.isFinite(age) && imp.promoteAfterDays > 0 && age >= imp.promoteAfterDays && !(isPrivate && !privateOk)) {
+        issues.push(`「${it.subject}」已持续 ${age} 天，仍未升格或淘汰`)
+      }
+    }
+    if (!it.last) issues.push(`「${it.subject}」缺少最后验证`)
+    else {
+      const lastAge = impressionAgeDays(it.last)
+      if (Number.isFinite(lastAge) && imp.expireDays > 0 && lastAge > imp.expireDays) {
+        issues.push(`「${it.subject}」最后验证已超过 ${imp.expireDays} 天`)
+      }
+    }
+  }
+  return issues
+}
+function privateProfileAccessible(): boolean {
+  try {
+    const o = config().models
+    if (!drawerEnabled() || !o.local) return true // 没配本地模型：抽屉本来就不启用
+    return !!lastCtx && modelIdOf(lastCtx) === o.local
+  } catch { return false }
+}
+/** 满 N 天的条目从候补池消失后，粗查持久文档/存档里是否真的落盘 */
+function impressionPromotionMissing(beforeItems: ImpressionItem[], currentItems: ImpressionItem[], imp: ImpressionOptions): string[] {
+  if (!(imp.promoteAfterDays > 0)) return []
+  const currentKeys = new Set(currentItems.map((x) => normalizeImpressionSubject(x.subject)))
+  const currentText = currentItems.map((x) => `${x.subject} ${x.text}`).join("\n")
+  const docs = [readText(SELF_FILE), readText(SELF_STAGING_FILE), readText(PROFILE_FILE), readText(PRIVATE_PROFILE_FILE), readText(SELF_ARCHIVE_FILE), currentText].join("\n")
+  const normDocs = normalizeImpressionSubject(docs)
+  const docBigrams = new Set(bigrams(docs))
+  const missing: string[] = []
+  for (const it of beforeItems) {
+    const age = impressionAgeDays(it.first || it.source)
+    if (!Number.isFinite(age) || age < imp.promoteAfterDays) continue
+    const key = normalizeImpressionSubject(it.subject)
+    if (key && currentKeys.has(key)) continue
+    const snippet = normalizeImpressionSubject(it.text).slice(0, 12)
+    if ((key && normDocs.includes(key)) || (snippet.length >= 4 && normDocs.includes(snippet))) continue
+    // 合并/升格时措辞可能被改写：至少两个 bigram 命中就算落盘过
+    let hits = 0
+    for (const b of new Set(bigrams(it.text))) if (docBigrams.has(b)) hits++
+    if (hits >= 2) continue
+    missing.push(it.subject)
+  }
+  return missing
+}
+function impressionHash(): string {
+  return createHash("sha1").update(readText(IMPRESSION_FILE)).digest("hex")
+}
+function impressionIssues(imp: ImpressionOptions): string[] {
+  return impressionIssuesFromText(readText(IMPRESSION_FILE), imp, privateProfileAccessible())
+}
+interface ImpressionCheck { sentAt: number; beforeHash: string; fixed: boolean; day: string; timer: any; beforeItems: ImpressionItem[] }
+let impressionCheck: ImpressionCheck | null = null
+let impressionChecking = false
+function scheduleImpressionTimer(ms = 10 * 60_000): void {
+  if (!impressionCheck) return
+  if (impressionCheck.timer) clearTimeout(impressionCheck.timer)
+  const t = setTimeout(() => { void checkImpressionResult(false) }, ms)
+  ;(t as any).unref?.()
+  impressionCheck.timer = t
+}
+function armImpressionCheck(beforeHash: string): void {
+  const imp = config().memory.impression
+  if (!imp.enabled || imp.promoteAfterDays <= 0) { impressionCheck = null; return }
+  if (impressionCheck?.timer) clearTimeout(impressionCheck.timer)
+  impressionCheck = { sentAt: Date.now(), beforeHash, fixed: false, day: dayOf(), timer: null, beforeItems: parseImpressionItems(readText(IMPRESSION_FILE)) }
+  scheduleImpressionTimer()
+}
+function sendImpressionCorrection(issues: string[]): void {
+  const imp = config().memory.impression
+  const promote = Math.max(1, Math.round(Number(imp.promoteAfterDays) || 7))
+  const text = `【后台任务·印象整理·长期·纠偏】你刚处理的 印象.md 还不符合机制：\n${issues.map((x) => `- ${x}`).join("\n")}\n规则：每条带「首次/来源/置信度/最后验证」；满 ${promote} 天且未被持久文档覆盖的，自己的进 我是谁-待沉淀.md（标「升格候选」），对方的进 用户画像.md，私密/关系细节的进 用户画像-私密.md（读不到就留在池里并标「私密」）；已覆盖/已退役的删除；总数 ≤ ${imp.maxItems}，相近主题合并。请整份重写 worlds/default/identity/印象.md；不要解释，不要追加。`
+  // 纠偏是 followUp：别让同一次 settle 的空闲刷新把新会话换掉、把这条吞了
+  idleRefreshDue = false
+  wakeQueuedThisTurn = true
+  const wc = wakeSuffix()
+  const sent = sendTime(text + wc.text)
+  if (sent && wc.nextAt) commitWakeContext(wc.nextAt)
+  log(`impression correction · ${issues.join("；").slice(0, 160)}`)
+}
+async function checkImpressionResult(fromSettle: boolean): Promise<void> {
+  if (!impressionCheck || impressionChecking) return
+  impressionChecking = true
+  try {
+    // 长任务还在跑（本地模型慢/用户正在聊）：等它结束再判，别拍脑袋发「你没写文件」
+    if (isAgentBusy()) { scheduleImpressionTimer(10 * 60_000); return }
+    const p = impressionCheck
+    const cur = impressionHash()
+    if (cur === p.beforeHash) {
+      const idle = Date.now() - p.sentAt
+      if (idle < 10 * 60_000) { scheduleImpressionTimer(10 * 60_000); return }
+      const issues = impressionIssues(config().memory.impression)
+      // 当天没有新结论、候补池本来就合规：整份重写也可能字节相同，这是合法的
+      if (!issues.length) {
+        log("impression check · unchanged but compliant")
+        if (impressionCheck?.timer) clearTimeout(impressionCheck.timer)
+        impressionCheck = null
+        return
+      }
+      if (!p.fixed) {
+        p.fixed = true
+        p.beforeHash = cur
+        p.sentAt = Date.now()
+        p.beforeItems = parseImpressionItems(readText(IMPRESSION_FILE))
+        sendImpressionCorrection(["印象.md 没有变化：你可能没有真正写文件，或只回复了文字", ...issues])
+        scheduleImpressionTimer(10 * 60_000)
+        return
+      }
+      log("impression check · still unchanged after correction")
+      try { atomicWrite(join(ROOT, "impression-warning.json"), JSON.stringify({ at: new Date().toISOString(), issues: ["印象.md 多次未变化", ...issues] }, null, 2)) } catch { /* ignore */ }
+      impressionCheck = null
+      return
+    }
+    const imp = config().memory.impression
+    const currentItems = parseImpressionItems(readText(IMPRESSION_FILE))
+    const issues = impressionIssues(imp)
+    const missing = impressionPromotionMissing(p.beforeItems, currentItems, imp)
+    for (const s of missing) issues.push(`「${s}」满 ${imp.promoteAfterDays} 天从候补池删除，但持久文档/存档里找不到（升格没落盘？）`)
+    if (!issues.length) {
+      if (fromSettle) log("impression check · ok")
+      if (impressionCheck?.timer) clearTimeout(impressionCheck.timer)
+      impressionCheck = null
+      return
+    }
+    if (!p.fixed) {
+      p.fixed = true
+      p.beforeHash = cur
+      p.sentAt = Date.now()
+      p.beforeItems = currentItems
+      sendImpressionCorrection(issues)
+      scheduleImpressionTimer(10 * 60_000)
+      return
+    }
+    log(`impression check · still invalid · ${issues.join("；").slice(0, 200)}`)
+    try { atomicWrite(join(ROOT, "impression-warning.json"), JSON.stringify({ at: new Date().toISOString(), issues }, null, 2)) } catch { /* ignore */ }
+    if (impressionCheck?.timer) clearTimeout(impressionCheck.timer)
+    impressionCheck = null
+  } finally {
+    impressionChecking = false
+  }
 }
 
 /** 下一轮 tick 什么时候跑：取最近一条待触发闹钟，夹在 2~30 秒之间 */
@@ -2677,8 +2913,12 @@ function nextTickDelayMs(): number {
 }
 
 /** 「我是谁」三文档的每日沉淀提示词 */
-function selfReviewPrompt(cfg: IdentityOptions): string {
+function selfReviewPrompt(cfg: IdentityOptions, promoteAfterDays = 7): string {
   const max = Math.max(200, Number(cfg.maxChars) || 1000)
+  const promoteDays = Math.max(0, Math.round(Number(promoteAfterDays) || 0))
+  const promoteNote = promoteDays > 0
+    ? `\n   - 带「升格候选」的条目来自长期印象满 ${promoteDays} 天的沉淀，优先判入正文；如果正文已有覆盖或冲突，按规则合并/退役，不要因为它是新候选就跳过。`
+    : ""
   return `【后台任务·我是谁·沉淀】每天一次，维护你的自我认知。三份文档（没有就新建）：
 - ${SELF_REL}（正文，约 ${max} 字上限，每次会话注入；文件开头那段维护说明必须保持 HTML 注释格式：<!-- 维护说明 …… -->）
 - ${SELF_STAGING_REL}（候选区，可以为空，不限字数）
@@ -2686,7 +2926,7 @@ function selfReviewPrompt(cfg: IdentityOptions): string {
 
 步骤：
 1. 读这三份文档，再回看最近 24 小时的对话、日记、印象（用 memory_timeline / memory_search）。
-2. **判旧**：待沉淀里日期早于今天的条目，逐条决定「并入正文 / 合并进已有条目 / 舍弃」。舍弃的直接删掉，不写存档。
+2. **判旧**：待沉淀里日期早于今天的条目${promoteDays > 0 ? "，以及标了「升格候选」的今天条目" : ""}，逐条决定「并入正文 / 合并进已有条目 / 舍弃」。舍弃的直接删掉，不写存档。${promoteNote}
 3. **改正文**：条目格式 \`- [主题] 一句话\`；新增会把正文撑过 ${max} 字时，把被替换、降级或合并掉的原文写进存档（原文 + 退役日期 + 理由），别硬扩。
 4. **写今天的新候选**：有就写进待沉淀，按 \`## YYYY-MM-DD\` 分组；没有也行，不强求。
 5. **自检**：正文 ≤ ${max} 字（维护说明不算）、存档按时间倒序、待沉淀不留旧日期。
@@ -3068,8 +3308,11 @@ async function tick(): Promise<void> {
         log(`impression · switch model · ${r}`)
         if (!r.startsWith("已切到")) log(`impression · 没切成本地，按当前模型继续（${r}）`)
       }
-      if (sendTime(impressionPrompt(impCfg))) updateWorld((s) => { s.lastImpression = today })
-      else log("impression · send failed, will retry")
+      const beforeImpression = impressionHash()
+      if (sendTime(impressionPrompt(impCfg))) {
+        updateWorld((s) => { s.lastImpression = today })
+        armImpressionCheck(beforeImpression)
+      } else log("impression · send failed, will retry")
     }
     // 我是谁：三文档沉淀，每天一次，排在印象之后
     const idCfg = c.memory.identity
@@ -3080,7 +3323,7 @@ async function tick(): Promise<void> {
         log(`self review · switch model · ${r}`)
       }
       const wc1 = wakeSuffix()
-      if (sendTime(selfReviewPrompt(idCfg) + wc1.text)) {
+      if (sendTime(selfReviewPrompt(idCfg, impCfg.promoteAfterDays) + wc1.text)) {
         if (wc1.nextAt) commitWakeContext(wc1.nextAt)
         updateWorld((s) => { s.lastSelfReview = today })
         return
@@ -4509,8 +4752,10 @@ export default function (pi: ExtensionAPI) {
       }
       const scope = String(c.scope || "long")
       const wc = wakeSuffix()
+      const beforeImpression = scope === "short" ? "" : impressionHash()
       const sent = sendTime((scope === "short" ? shortImpressionPrompt(imp) : impressionPrompt(imp)) + wc.text)
       if (sent && wc.nextAt) commitWakeContext(wc.nextAt)
+      if (sent && scope !== "short") armImpressionCheck(beforeImpression)
       writeAck(c.id, { ok: sent, msg: sent ? (scope === "short" ? "短期印象已触发重写" : "长期印象已触发整理") : "任务没能送进会话" })
       writeStatus()
       return
@@ -5053,6 +5298,7 @@ export default function (pi: ExtensionAPI) {
       try { markHydrationDelivered(pendingHydrationKey) } catch { /* ignore */ }
     }
     pendingHydrationKey = null
+    if (impressionCheck && event?.aborted !== true) void checkImpressionResult(true)
     // pi 已经用尽自动重试（agent_settled 只会在不再重试/压缩/续跑后触发）才换模型；
     // 用户中止、上下文超限都不切
     if (lastTurnBad && !lastTurnOverflow && event?.aborted !== true) {
@@ -6785,4 +7031,17 @@ export default function (pi: ExtensionAPI) {
       } catch { /* exit 时尽力而为 */ }
     })
   }
+}
+
+/** 测试用：不参与 pi 扩展加载 */
+export const __impressionTest = {
+  parseImpressionItems,
+  impressionIssuesFromText,
+  impressionPromotionMissing,
+  impressionAgeDays,
+  impressionHash,
+  armImpressionCheck,
+  checkImpressionResult,
+  impressionPrompt,
+  selfReviewPrompt,
 }

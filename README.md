@@ -270,7 +270,7 @@ git fetch origin && git checkout pi-agent-adv && git pull
     "decay": { "enabled": true, "halfLifeDays": 30, "hitBoost": 0.15, "maxStrength": 3, "minStrength": 0.1 },
     "actr": { "enabled": true, "decay": 0.5, "weight": 0.2, "maxAccess": 50 },
     "association": { "enabled": true, "weight": 0.1, "learnRate": 0.05, "decayPerDay": 0.02, "maxWeight": 1, "maxNeighbors": 50, "bootstrap": true },
-    "impression": { "enabled": true, "hour": 5, "days": 3, "maxItems": 5 }
+    "impression": { "enabled": true, "hour": 5, "days": 3, "maxItems": 5, "promoteAfterDays": 7 }
   }
 }
 ```
@@ -312,8 +312,14 @@ git fetch origin && git checkout pi-agent-adv && git pull
 
 印象分**长期**和**短期**两套，都是判断，不是事件流水。
 
-**长期** `identity/印象.md`：最多 `impression.maxItems`（默认 5）条，每条 `itemMaxChars`（默认 300）字。
+**长期** `identity/印象.md`：现在是**候补池**，不是永久五条。最多 `impression.maxItems`（默认 5）条，每条 `itemMaxChars`（默认 300）字。
 写的是「当前结论」——新证据改变判断就**重写这一条**，不追加「X 日新证据…」。
+每条带 `首次` 日期；持续满 `impression.promoteAfterDays`（默认 7 天）后，每天整理会判定它与持久文档是否重合：
+- 已被 `我是谁` / `用户画像` 等持久文档覆盖 → 从印象池删除，不重复占位；
+- 关于她自己的新结论 → 写进 `我是谁-待沉淀.md` 标「升格候选」，当天 05:00 的自沉淀再判入正文；
+- 关于对方的稳定结论 → 合并进 `用户画像.md`（私密/关系细节在能读写 `用户画像-私密.md` 时合并进去）；
+- 退役区 `我是谁-存档.md` 出现过的内容不复活。
+这样满 7 天的条目会升格或淘汰，槽位不会永久被同一批长期印象占住。`promoteAfterDays` 默认 7；设为 0 = 关闭整个升格机制，退回旧的「最多 maxItems 条」模式。
 
 **短期** `identity/印象-短期.md`：`shortCount`（默认 5）条，每条 `shortMaxChars`（默认 150）字。
 写最近 24 小时心里挂着的事（正在进行的、没了结的、情绪底色）。每天 `shortHour`（默认 05:00）

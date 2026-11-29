@@ -361,10 +361,10 @@ function body(req) {
 function parseImpressions(target = join(WORLD, "identity", "印象.md")) {
   const file = target
   if (!existsSync(file)) return { raw: "", items: [] }
-  const raw = readFileSync(file, "utf8")
+  const raw = readFileSync(file, "utf8").replace(/^﻿/, "")
   const items = []
   for (const line of raw.split("\n")) {
-    const m = line.match(/^-\s*\[([^\]]+)\]\s*(.+)$/)
+    const m = line.match(/^\s*[-*]\s*\[([^\]]+)\]\s*(.+)$/)
     if (!m) continue
     const body = m[2]
     items.push({
