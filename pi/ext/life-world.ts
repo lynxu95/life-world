@@ -2657,7 +2657,11 @@ function impressionPrompt(imp: ImpressionOptions): string {
 只写能站得住的判断，不要复述聊天记录，不要写私密细节。写回 worlds/default/identity/印象.md。`
   }
   const promoteDays = Math.max(1, Math.round(promoteRaw))
-  return `【后台任务·印象整理·长期】先用 memory_timeline / memory_search 回看最近 ${imp.days} 天（对话、日记、房间笔记），并扫一眼 worlds/default/identity/印象-短期.md。你维护的是「长期印象候补池」，不是永久五条。先读这些文档（不存在就跳过；只有确实要写入升格结论时才新建对应文档）：
+  return `【后台任务·印象整理·长期】先用 memory_timeline / memory_search 回看最近 ${imp.days} 天（对话、日记、房间笔记），并扫一眼 worlds/default/identity/印象-短期.md。你维护的是「长期印象候补池」，不是永久五条。
+
+**硬规矩：worlds/default/identity/印象.md 里只能有候选条目行（\`- [主题] …\`）。不要写标题、规则、说明、代码块、\`## 基模\`/\`## 候补池\` 之类的分节，也不要建「常驻层/基模层」。持久结论只能写进下面列出的持久文档。**
+
+先读这些文档（不存在就跳过；只有确实要写入升格结论时才新建对应文档）：
 - ${SELF_REL}（自我正文）
 - ${SELF_STAGING_REL}（自我候选区）
 - ${SELF_ARCHIVE_REL}（自我退役区，反向检查：这里出现过的不要重新升格）
@@ -2673,6 +2677,7 @@ function impressionPrompt(imp: ImpressionOptions): string {
    - **涉及私密/关系细节：优先只进私密画像。** 只有能读写 ${PRIVATE_PROFILE_REL} 时，合并进去（meta 加「私密」）后从 印象.md 删除；读不到就留在候选池并保留「私密」标记，等本地整理；**不要写进 ${PROFILE_REL}**。
    - 关于对方、且**不涉及私密/关系细节**、且 ${PROFILE_REL} 没覆盖 → 合并进 ${PROFILE_REL}（合并到对应小节，不要重复追加）；然后从 印象.md 删除。
    - 已经覆盖 → 直接删。
+   - 如果旧文件里已经有 \`## 基模\`/\`## 候补池\` 或规则文字：把 \`## 基模\` 里真正的结论逐条按上面规则升格/合并/删除；缺日期就查 room/已退役/印象.prev-* 补「首次/来源」，补不到按今天算。最后整份重写成纯候选条目，不保留任何标题/分节/常驻层。其他持久文档里如果写了「常驻浓缩版在 印象.md 基模节」这类引用，改成实际落点或删掉。
 
 然后把最近 ${imp.days} 天的新结论并进候选池：
 - 每条格式：\`- [对象/主题] 一句当前结论（首次：YYYY-MM-DD；来源：YYYY-MM-DD；置信度：高/中/低；最后验证：YYYY-MM-DD）\`
@@ -2738,9 +2743,13 @@ function normalizeImpressionSubject(s: string): string {
   return String(s || "").toLowerCase().replace(/[\s·・,，。;；:：、/\\()（）[\]【】]/g, "")
 }
 function impressionIssuesFromText(text: string, imp: ImpressionOptions, privateOk = true): string[] {
-  const items = parseImpressionItems(text)
+  const src = String(text || "").replace(/^﻿/, "")
+  const items = parseImpressionItems(src)
   const issues: string[] = []
-  if (String(text || "").replace(/^﻿/, "").trim() && !items.length) {
+  // 印象.md 只允许候选条目行；标题/规则/分节/常驻层都算格式错误
+  const stray = src.split("\n").map((l) => l.trim()).filter((l) => l && !/^[-*]\s*\[/.test(l) && !/^<!--/.test(l) && !/^-->/.test(l))
+  if (stray.length) issues.push(`文件里有非候选行（标题/说明/分节/常驻层）：${stray.slice(0, 3).join(" / ")}`)
+  if (src.trim() && !items.length) {
     issues.push("文件非空但没有解析到条目（格式不对？每条应以 - [主题] 开头）")
   }
   if (items.length > imp.maxItems) issues.push(`当前 ${items.length} 条，超过上限 ${imp.maxItems}`)
