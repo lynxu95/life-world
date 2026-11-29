@@ -270,7 +270,7 @@ git fetch origin && git checkout pi-agent-adv && git pull
     "decay": { "enabled": true, "halfLifeDays": 30, "hitBoost": 0.15, "maxStrength": 3, "minStrength": 0.1 },
     "actr": { "enabled": true, "decay": 0.5, "weight": 0.2, "maxAccess": 50 },
     "association": { "enabled": true, "weight": 0.1, "learnRate": 0.05, "decayPerDay": 0.02, "maxWeight": 1, "maxNeighbors": 50, "bootstrap": true },
-    "impression": { "enabled": true, "hour": 5, "days": 3, "maxItems": 5, "promoteAfterDays": 7 }
+    "impression": { "enabled": true, "hour": 5, "days": 3, "model": "current", "maxItems": 5, "promoteAfterDays": 7 }
   }
 }
 ```
@@ -320,13 +320,14 @@ git fetch origin && git checkout pi-agent-adv && git pull
 - 关于对方的稳定结论 → 合并进 `用户画像.md`（私密/关系细节在能读写 `用户画像-私密.md` 时合并进去）；
 - 退役区 `我是谁-存档.md` 出现过的内容不复活。
 这样满 7 天的条目会升格或淘汰，槽位不会永久被同一批长期印象占住。`promoteAfterDays` 默认 7；设为 0 = 关闭整个升格机制，退回旧的「最多 maxItems 条」模式。
+整理任务默认**沿用当前模型，不强制本地**；`memory.impression.model` / `memory.identity.model` 可设 `current`（默认）/`local`/`cloud`，显式指定才尝试切换，失败回落当前。
 
 **短期** `identity/印象-短期.md`：`shortCount`（默认 5）条，每条 `shortMaxChars`（默认 150）字。
 写最近 24 小时心里挂着的事（正在进行的、没了结的、情绪底色）。每天 `shortHour`（默认 05:00）
 **整份重写**，旧内容丢弃；重写前自动留一份 `.prev`，写空/写一半可回滚。
 
 - 每条都带「来源：日期」，之后用 `memory_day({ date })` 或 `memory_search({ from, to })` 能回查原始对话；星图上印象节点也按这个日期连到当天消息；
-- **配了本地模型**：先切本地再生成；纯云端模式直接用在线模型；
+- **整理模型**：默认沿用当前会话模型（`memory.impression.model` / `memory.identity.model` 默认 `current`）；显式设 `local`/`cloud` 才尝试切换，失败回落当前。显式切换是**会话级**的，任务结束后不会自动恢复；本地保护/本地锁定仍会把目标重映射（保护时不用本地、锁定时不切在线）。
 - 注入：长期一直带；短期只在文件 24 小时内带；**群聊不注入任何印象**（群规则禁止提画像、日记、私聊内容）；
 - 看板「整理长期 / 整理短期」可各自额外触发一次，不占每天 05:00 的额度。
 
@@ -336,7 +337,7 @@ git fetch origin && git checkout pi-agent-adv && git pull
 
 - 角色自己切：`switch_model({ target: "local"|"cloud"|"provider/model", reason })`；
 - 人能切：`lwctl` 交互菜单 / `lwctl set qq cloud` / 看板按钮；
-- 脚本兜底：模型无响应立即切另一个；工具连续失败两次从本地切云端；每轮探活。探活优先跟随当前模型 provider 的 `baseUrl + /models`，换本地模型/换端口自动跟着走，`localHealthUrl` 只作同源兜底；看板「健康」项也走同一套。**这三样都按会话生效**：`models.autoFailoverRoles` 名单（默认 `["qq","home"]`），名单外的会话（`cli` 终端、`api` 网关）只认手动切换——写代码时工具报错是常态，不能连着两次就把你拽去另一个模型。**「本地保护」「本地锁定」也只对名单里的会话起作用**（打游戏时只有 home/qq 会被赶到在线，你开的 cli 不受影响）。看板「模型设置」里一顿勾选：`qq` / `home` / `cli` / `api`（群聊固定不参与，子代理不加载扩展）。优先级：本地锁定 > 本地保护 > 会话名单；05:00 的整理任务和带 `model` 的闹钟同样只对名单内会话自动切。想临时不切就用「本地锁定」（看板「模型设置」可开，`local_pin` 工具也行），和「本地保护（只用在线）」正好一对；开启本地保护时不往本地掉；
+- 脚本兜底：模型无响应立即切另一个；工具连续失败两次从本地切云端；每轮探活。探活优先跟随当前模型 provider 的 `baseUrl + /models`，换本地模型/换端口自动跟着走，`localHealthUrl` 只作同源兜底；看板「健康」项也走同一套。**这三样都按会话生效**：`models.autoFailoverRoles` 名单（默认 `["qq","home"]`），名单外的会话（`cli` 终端、`api` 网关）只认手动切换——写代码时工具报错是常态，不能连着两次就把你拽去另一个模型。**「本地保护」「本地锁定」也只对名单里的会话起作用**（打游戏时只有 home/qq 会被赶到在线，你开的 cli 不受影响）。看板「模型设置」里一顿勾选：`qq` / `home` / `cli` / `api`（群聊固定不参与，子代理不加载扩展）。优先级：本地锁定 > 本地保护 > 会话名单；带 `model` 的闹钟只对名单内会话自动切。整理任务的 `model` 是显式配置（默认 `current`，不动模型）；显式 `local`/`cloud` 仍受本地保护/锁定重映射。想临时不切就用「本地锁定」（看板「模型设置」可开，`local_pin` 工具也行），和「本地保护（只用在线）」正好一对；开启本地保护时不往本地掉；
 - 切换记录写进会话，恢复会话时保留；
 - 思考档位：本地模型可以用 `thinking({ level: "off|low|medium|high" })` 自己调，看板「模型设置」本地模型右侧也能手动换。只对「生效会话」名单里的本地模型生效，在线模型不动；本地/在线来回切会恢复各自保存的档位。
 - 规范文件 `worlds/default/identity/模型使用规范.md`（建议 ≤500 字）会注入 system，说明什么时候切、切换礼仪。

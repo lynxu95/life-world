@@ -442,6 +442,8 @@ interface ImpressionOptions {
   hour: number
   /** 回看最近几天 */
   days: number
+  /** 整理时用哪个模型：current = 沿用当前会话（默认），local / cloud 可强制 */
+  model: "current" | "local" | "cloud"
   /** 一次最多整理几条印象 */
   maxItems: number
   /** 最后验证满这么多天：有新印象时优先删它腾位 */
@@ -465,6 +467,8 @@ interface IdentityOptions {
   enabled: boolean
   /** 每天几点做一次沉淀（默认 5 点，排在印象之后） */
   hour: number
+  /** 沉淀时用哪个模型：current = 沿用当前会话（默认），local / cloud 可强制 */
+  model: "current" | "local" | "cloud"
   /** 正文软上限（字），维护说明不计 */
   maxChars: number
 }
@@ -529,8 +533,8 @@ function config(): Config {
       decay: { enabled: true, halfLifeDays: 30, hitBoost: 0.15, maxStrength: 3, minStrength: 0.1 },
       actr: { enabled: true, decay: 0.5, weight: 0.2, maxAccess: 50 },
       association: { enabled: true, weight: 0.1, learnRate: 0.05, decayPerDay: 0.02, maxWeight: 1, maxNeighbors: 50, bootstrap: true },
-      impression: { enabled: true, hour: 5, days: 3, maxItems: 5, staleDays: 3, expireDays: 7, promoteAfterDays: 7, itemMaxChars: 300, shortCount: 5, shortMaxChars: 150, shortHour: 5 },
-      identity: { enabled: true, hour: 5, maxChars: 1000 },
+      impression: { enabled: true, hour: 5, days: 3, model: "current", maxItems: 5, staleDays: 3, expireDays: 7, promoteAfterDays: 7, itemMaxChars: 300, shortCount: 5, shortMaxChars: 150, shortHour: 5 },
+      identity: { enabled: true, hour: 5, model: "current", maxChars: 1000 },
     },
   }
   const raw = readJson<Partial<Config>>(CONFIG_FILE, {})
@@ -2639,6 +2643,36 @@ async function switchForAlarm(alarm: Alarm): Promise<void> {
   log(`alarm model · ${result}`)
 }
 
+/** 后台整理任务的模型策略：默认沿用当前会话，不强制本地；显式 local/cloud 才尝试切换，失败回落当前 */
+async function applyTaskModel(model: string | undefined, reason: string): Promise<{ ok: boolean; model: string; msg: string }> {
+  const raw = String(model || "current")
+  let cur = ""
+  try { cur = lastCtx ? modelIdOf(lastCtx) : "" } catch { cur = "" }
+  const base = { ok: true, model: cur || "当前模型", msg: cur ? `沿用当前模型 ${cur}` : "沿用当前模型" }
+  if (raw === "current") return base
+  if (raw !== "local" && raw !== "cloud") {
+    log(`${reason} · 不认识的 model 值 ${raw}，按 current`)
+    return { ok: false, model: base.model, msg: `model 值 ${raw} 不认识，沿用当前模型` }
+  }
+  // 显式配置也要尊重本地保护/本地锁定（跟 switchForAlarm 同一套重映射）
+  let want: "local" | "cloud" = raw
+  const locked = localLockOn()
+  const pinned = !locked && localPinOn()
+  if (want === "local" && locked) { want = "cloud"; log(`${reason} · 本地保护开着，改用在线`) }
+  else if (want === "cloud" && pinned) { want = "local"; log(`${reason} · 本地锁定开着，改用本地`) }
+  const c = config().models
+  const target = want === "local" ? c.local : c.cloud
+  if (!target) { log(`${reason} · ${want} 没配置，沿用当前模型`); return { ok: false, model: base.model, msg: `${want} 没配置，沿用当前模型` } }
+  if (!lastCtx) { log(`${reason} · 没有会话上下文，沿用当前模型`); return { ok: false, model: base.model, msg: "没有会话上下文，沿用当前模型" } }
+  if (cur === target) return { ok: true, model: target, msg: `已经是 ${target}` }
+  const r = await switchTo(lastCtx, target, reason)
+  log(`${reason} · switch model · ${r}`)
+  const ok = r.startsWith("已切到") || r.startsWith("已经是")
+  return ok
+    ? { ok: true, model: target, msg: `已切到 ${target}（会话级，不自动恢复）` }
+    : { ok: false, model: base.model, msg: `没切到 ${target}（${r}），按当前模型` }
+}
+
 function impressionPrompt(imp: ImpressionOptions): string {
   const promoteRaw = Number(imp.promoteAfterDays)
   if (!(promoteRaw > 0)) {
@@ -3289,55 +3323,43 @@ async function tick(): Promise<void> {
     }
     if (woke) return
     maybeRandomCare()
-    // 印象整理：每天一次，固定 hour（默认 05:00）后；配了本地模型先切本地再跑
+    // 印象整理：每天一次，固定 hour（默认 05:00）后；每个 tick 只发一个后台任务，
+    // 模型策略由 memory.impression.model / identity.model 决定（默认沿用当前）。
     const impCfg = c.memory.impression
     // 短期印象：每天 shortHour 点整份重写（先于长期，让长期能参考新短期）
     if (impCfg.enabled && state.lastShortImpression !== today && hour >= impCfg.shortHour) {
-      const o = c.models
-      if (o.local && roleManaged() && lastCtx && modelIdOf(lastCtx) !== o.local) {
-        const r = await switchTo(lastCtx, o.local, "短期印象整理")
-        log(`short impression · switch model · ${r}`)
-        if (!r.startsWith("已切到")) log(`short impression · 没切成本地，按当前模型继续（${r}）`)
-      }
+      if (isAgentBusy()) return
+      await applyTaskModel(impCfg.model, "短期印象整理")
       // 整份重写是破坏性的：先留一份 .prev，模型写空/写一半还能回滚
       try { if (existsSync(SHORT_IMPRESSION_FILE)) copyFileSync(SHORT_IMPRESSION_FILE, `${SHORT_IMPRESSION_FILE}.prev`) } catch { /* ignore */ }
       const wc0 = wakeSuffix()
       if (sendTime(shortImpressionPrompt(impCfg) + wc0.text)) {
         if (wc0.nextAt) commitWakeContext(wc0.nextAt)
         updateWorld((s) => { s.lastShortImpression = today })
-        return
-      }
-      // 发不出去：记一笔继续往下走，别把长期整理和早上兜底一起饿死
-      log("short impression send failed, fall through")
+      } else log("short impression send failed, will retry")
+      return
     }
     if (impCfg.enabled && state.lastImpression !== today && hour >= impCfg.hour) {
-      const o = c.models
-      if (o.local && roleManaged() && lastCtx && modelIdOf(lastCtx) !== o.local) {
-        const r = await switchTo(lastCtx, o.local, "每日印象整理")
-        log(`impression · switch model · ${r}`)
-        if (!r.startsWith("已切到")) log(`impression · 没切成本地，按当前模型继续（${r}）`)
-      }
+      if (isAgentBusy()) return
+      await applyTaskModel(impCfg.model, "每日印象整理")
       const beforeImpression = impressionHash()
       if (sendTime(impressionPrompt(impCfg))) {
         updateWorld((s) => { s.lastImpression = today })
         armImpressionCheck(beforeImpression)
       } else log("impression · send failed, will retry")
+      return // 下一 tick 再跑「我是谁」，避免同一轮连续切模型
     }
     // 我是谁：三文档沉淀，每天一次，排在印象之后
     const idCfg = c.memory.identity
     if (idCfg.enabled && state.lastSelfReview !== today && hour >= idCfg.hour) {
-      const o = c.models
-      if (o.local && roleManaged() && lastCtx && modelIdOf(lastCtx) !== o.local) {
-        const r = await switchTo(lastCtx, o.local, "我是谁·沉淀")
-        log(`self review · switch model · ${r}`)
-      }
+      if (isAgentBusy()) return
+      await applyTaskModel(idCfg.model, "我是谁·沉淀")
       const wc1 = wakeSuffix()
       if (sendTime(selfReviewPrompt(idCfg, impCfg.promoteAfterDays) + wc1.text)) {
         if (wc1.nextAt) commitWakeContext(wc1.nextAt)
         updateWorld((s) => { s.lastSelfReview = today })
-        return
-      }
-      log("self review · send failed, will retry")
+      } else log("self review · send failed, will retry")
+      return
     }
     // 早上兜底
     if (state.lastWake === today) return
@@ -4755,17 +4777,19 @@ export default function (pi: ExtensionAPI) {
     if (String(c.action || "") === "impression") {
       if (!lastCtx) { writeAck(c.id, { ok: false, msg: "还没有可用的会话上下文" }); return }
       const imp = config().memory.impression
-      if (o.local && modelIdOf(lastCtx) !== o.local) {
-        const r = await switchTo(lastCtx, o.local, "手动印象整理")
-        if (!r.startsWith("已切到")) { writeAck(c.id, { ok: false, msg: `本地模型没切过去：${r}` }); return }
-      }
+      // 默认沿用当前模型；只有配置了 model:local/cloud 才尝试切换，失败也回落当前
+      const m = await applyTaskModel(imp.model, "手动印象整理")
       const scope = String(c.scope || "long")
       const wc = wakeSuffix()
       const beforeImpression = scope === "short" ? "" : impressionHash()
       const sent = sendTime((scope === "short" ? shortImpressionPrompt(imp) : impressionPrompt(imp)) + wc.text)
       if (sent && wc.nextAt) commitWakeContext(wc.nextAt)
       if (sent && scope !== "short") armImpressionCheck(beforeImpression)
-      writeAck(c.id, { ok: sent, msg: sent ? (scope === "short" ? "短期印象已触发重写" : "长期印象已触发整理") : "任务没能送进会话" })
+      writeAck(c.id, {
+        ok: sent,
+        model: m.model,
+        msg: sent ? `${scope === "short" ? "短期印象已触发重写" : "长期印象已触发整理"}（${m.msg}）` : "任务没能送进会话",
+      })
       writeStatus()
       return
     }
