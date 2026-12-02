@@ -1585,6 +1585,18 @@ function selfCoreText(): string {
   return text
 }
 
+/** 首次启动建一份模板：文件存在星图里才有这颗主星，也给 AI 一个格式样例 */
+const OPS_TEMPLATE = `<!-- 维护说明：注入时会剥掉；条目写「- 场景 → 做法」，只写可复用的流程，不写一次性经历；硬上限 500 字。 -->
+- 改世界文件前先读原文件，整份改，别凭记忆覆盖。
+`
+function ensureOpsFile(): void {
+  try {
+    if (existsSync(OPS_FILE)) return
+    mkdirSync(IDENTITY_DIR, { recursive: true, mode: 0o700 })
+    atomicWrite(OPS_FILE, OPS_TEMPLATE)
+  } catch { /* ignore */ }
+}
+
 /** 操作规范正文：剥掉维护说明/标题，按 500 字硬上限截断（按码点算，别切断 emoji） */
 function opsCoreText(): string {
   let text = readText(OPS_FILE).replace(/^﻿/, "")
@@ -4670,6 +4682,7 @@ export default function (pi: ExtensionAPI) {
   if (!config().world.enabled) { log("life-world disabled · world.enabled=false"); return }
   rotateLog(LOG_FILE)
   ensureDirs()
+  ensureOpsFile()
   writeSkillIndex()
   loadArchived()
   // 索引回填放到后台，不挡启动
