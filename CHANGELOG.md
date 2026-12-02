@@ -15,6 +15,13 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.9] - 2026-12-02
+
+### 变更
+
+- **模型使用规范 `identity/模型使用规范.md` 加硬上限 500 字**：每轮随系统提示词注入时按码点截断（超出部分标「已截断」），不再只靠文档里的软约定。
+- `modules/help/first-meeting.md` / `modules/help/files.md` 同步写明硬上限。
+
 ## [1.18.8] - 2026-12-02
 
 ### 修复

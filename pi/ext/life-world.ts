@@ -210,9 +210,10 @@ const HOME_BG_BODY = [
   "- 后台和其他所有会话（QQ、群聊、终端）都是同一个你；后台不扮演聊天。",
 ].join("\n")
 
-/** 模型使用规范：放在 identity 下，和心情一样注入（不超过 500 字） */
+/** 模型使用规范：放在 identity 下，和心情一样注入；硬上限 500 字，超出截断 */
 const MODEL_RULES_FILE = join(IDENTITY_DIR, "模型使用规范.md")
 const MODEL_RULES_MARK = "## 模型使用规范"
+const MODEL_RULES_MAX_CHARS = 500
 /** 化形表：模型 → 外观/称呼（identity/化形表.md） */
 const FORMS_FILE = join(IDENTITY_DIR, "化形表.md")
 const FORMS_MARK = "## 化形表"
@@ -1595,6 +1596,16 @@ function ensureOpsFile(): void {
     mkdirSync(IDENTITY_DIR, { recursive: true, mode: 0o700 })
     atomicWrite(OPS_FILE, OPS_TEMPLATE)
   } catch { /* ignore */ }
+}
+
+/** 模型使用规范正文：按 500 字硬上限截断（按码点算，别切断 emoji） */
+function modelRulesText(): string {
+  const text = readText(MODEL_RULES_FILE)
+  if (!text) return ""
+  const chars = Array.from(text)
+  return chars.length > MODEL_RULES_MAX_CHARS
+    ? `${chars.slice(0, MODEL_RULES_MAX_CHARS).join("")}\n（超出 ${MODEL_RULES_MAX_CHARS} 字上限，已截断）`
+    : text
 }
 
 /** 操作规范正文：剥掉维护说明/标题，按 500 字硬上限截断（按码点算，别切断 emoji） */
@@ -5122,8 +5133,8 @@ export default function (pi: ExtensionAPI) {
     const isLocal = !!o.local && modelIdOf(ctx) === o.local
     // 配了本地模型时：只要当前不是本地，就按云端处理（第三个模型也算）
     const cloudActive = !!o.local && !isLocal
-    // 模型使用规范：和心情一样注入（identity/模型使用规范.md，控制在 500 字内）
-    const rules = readText(MODEL_RULES_FILE)
+    // 模型使用规范：和心情一样注入（identity/模型使用规范.md，硬上限 500 字）
+    const rules = modelRulesText()
     // 用整行匹配：模块正文里可能有 `### 化形表怎么认` 之类，裸 includes 会误判成已注入
     if (rules && !prompt.includes(`\n${MODEL_RULES_MARK}\n`)) prompt = `${prompt}\n\n${MODEL_RULES_MARK}\n${rules}`
     // 化形表：可选功能，开着才注入（模型 → 标签 + AI 自己写的描述）
