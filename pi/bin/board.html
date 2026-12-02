@@ -1376,6 +1376,26 @@ function renderAutoFailover(models) {
   }
 }
 
+function fmtBusySpan(secs) {
+  if (secs < 60) return `${secs} 秒`
+  if (secs < 3600) return `${Math.floor(secs / 60)} 分 ${secs % 60} 秒`
+  return `${Math.floor(secs / 3600)} 时 ${Math.floor((secs % 3600) / 60)} 分`
+}
+function busyTextOf(el) {
+  const since = Number(el.dataset.since || 0) || Date.now()
+  const secs = Math.max(0, Math.floor((Date.now() - since) / 1000))
+  const label = el.dataset.phase === "compaction" ? "正在整理上下文" : "正在忙"
+  const tool = el.dataset.tool ? ` · ${el.dataset.tool}` : ""
+  return `${label} · ${fmtBusySpan(secs)}${tool}`
+}
+// 本地每秒跳一次；10 秒的整体刷新只负责换卡片，不再决定秒表
+setInterval(() => {
+  document.querySelectorAll(".busy-line").forEach((el) => {
+    const t = el.querySelector(".busy-text")
+    if (t) t.textContent = busyTextOf(el)
+  })
+}, 1000)
+
 function renderSessions(list, models) {
   const el = $("sessions")
   if (!list.length) { el.innerHTML = '<div class="muted">没有活跃会话。先起 pi / QQ 桥接 / 家会话。</div>'; return }
@@ -1391,11 +1411,12 @@ function renderSessions(list, models) {
     let busyEl = null
     if (s.busy) {
       busyEl = document.createElement("div"); busyEl.className = "busy-line"
-      const secs = Math.max(0, Math.round((Date.now() - Number(s.busy.since || Date.now())) / 1000))
-      const dur = secs < 60 ? `${secs} 秒` : `${Math.floor(secs / 60)} 分 ${secs % 60} 秒`
+      busyEl.dataset.since = String(Number(s.busy.since) || Date.now())
+      busyEl.dataset.phase = s.busy.phase || ""
+      busyEl.dataset.tool = s.busy.tool?.name || ""
       const dot = document.createElement("span"); dot.className = "busy-dot"
-      const txt = document.createElement("span")
-      txt.textContent = `正在忙 · ${dur}${s.busy.tool ? ` · ${s.busy.tool.name}` : ""}`
+      const txt = document.createElement("span"); txt.className = "busy-text"
+      txt.textContent = busyTextOf(busyEl)
       txt.title = s.busy.tool?.args || ""
       busyEl.append(dot, txt)
     }

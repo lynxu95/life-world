@@ -30,10 +30,17 @@ const IDENTITY_DIR = join(WORLD, "identity")
 const SELF_FILE = join(IDENTITY_DIR, "我是谁.md")
 const SELF_STAGING_FILE = join(IDENTITY_DIR, "我是谁-待沉淀.md")
 const SELF_ARCHIVE_FILE = join(IDENTITY_DIR, "我是谁-存档.md")
+/** 操作规范：跑通的流程 / 该先调用的 skill，自己维护，硬上限 500 字，每轮随系统提示词注入 */
+const OPS_FILE = join(IDENTITY_DIR, "操作规范.md")
 /** 提示词里用的相对路径（常驻进程 cwd 就是 ROOT，别写死绝对路径） */
 const SELF_REL = "worlds/default/identity/我是谁.md"
 const SELF_STAGING_REL = "worlds/default/identity/我是谁-待沉淀.md"
 const SELF_ARCHIVE_REL = "worlds/default/identity/我是谁-存档.md"
+const OPS_REL = "worlds/default/identity/操作规范.md"
+/** 硬上限（按码点算）；这条固定规则由代码每轮注入，不占文件字数、也不许从文件里删 */
+const OPS_MAX_CHARS = 500
+const OPS_MARK = "<!-- life-world:ops -->"
+const OPS_RULE = "动手前先看一眼 skill/help，有没有现成工具；自己写脚本是最后选项。"
 const PROFILE_REL = "worlds/default/identity/用户画像.md"
 const PRIVATE_PROFILE_REL = "worlds/default/机密抽屉/用户画像-私密.md"
 const PROFILE_FILE = join(IDENTITY_DIR, "用户画像.md")
@@ -1578,6 +1585,37 @@ function selfCoreText(): string {
   return text
 }
 
+/** 操作规范正文：剥掉维护说明/标题，按 500 字硬上限截断（按码点算，别切断 emoji） */
+function opsCoreText(): string {
+  let text = readText(OPS_FILE).replace(/^﻿/, "")
+  // 维护注释没闭合（漏了 -->）：只剥到第一个正文起点（列表项/标题），别让整段说明占预算
+  if (/^\s*<!--/.test(text) && !text.includes("-->")) {
+    const m = text.match(/\n(?=\s*(?:[-*]\s|#{1,6}\s))/)
+    text = m ? text.slice(m.index + 1) : ""
+  }
+  // 开头的维护说明注释和标题不注入（两种谁在前都行）
+  for (;;) {
+    const before = text
+    const c = text.match(/^\s*<!--[\s\S]*?-->/)
+    if (c) text = text.slice(c[0].length)
+    const h = text.match(/^\s*#\s*操作规范[^\n]*(?:\n|$)/)
+    if (h) text = text.slice(h[0].length)
+    if (text === before) break
+  }
+  text = text.trim()
+  if (!text) return ""
+  const chars = Array.from(text)
+  if (chars.length > OPS_MAX_CHARS) text = `${chars.slice(0, OPS_MAX_CHARS).join("")}\n（超出 ${OPS_MAX_CHARS} 字上限，已截断）`
+  return text
+}
+
+/** 注入块：固定规则由代码兜底，文件里删不掉；后面的条目是 AI 自己整理的流程 */
+function opsBlock(): string {
+  const body = opsCoreText()
+  return `${OPS_MARK}\n## 操作规范\n${OPS_RULE}${body ? `\n${body}` : ""}`
+}
+
+
 /** 一条记录是谁说的：群聊成员的话不能跟「对方」混在一起 */
 function recordWho(r: { role: string; src?: string }): string {
   if (r.role !== "user") return "我"
@@ -2125,15 +2163,44 @@ function markContextOverflow(roleKey: string, err: string): void {
 
 /** agent 是否正在跑一轮；子闹钟到点时正忙就跳过，不排队 */
 let agentBusy = false
+/** 这一轮的起点（看板「正在忙」的秒表从这儿算） */
 let agentBusyAt = 0
+/** 最后一次有动静（工具调用 / 消息）：看门狗据此判断是不是真卡死，长工具不会误判 */
+let agentBusyLast = 0
+let agentBusyTool: { name: string; at: number } | null = null
+/** 这一轮是否还没收尾：看门狗只熄灯、不结束这一轮，后面有动静还能重新亮 */
+let agentRunActive = false
 const AGENT_BUSY_TIMEOUT = 10 * 60_000
 function setAgentBusy(v: boolean): void {
-  if (v) agentBusyAt = Date.now()
+  if (v) {
+    agentBusyAt = Date.now()
+    agentBusyLast = agentBusyAt
+    agentBusyTool = null
+    agentRunActive = true
+  } else {
+    agentBusyTool = null
+    agentRunActive = false
+  }
   agentBusy = v
+}
+/** 一轮里还有动静：刷新看门狗计时和当前工具，不动起点；看门狗熄过灯就重新亮 */
+function touchAgentBusy(tool?: string): void {
+  if (!agentRunActive) return
+  if (!agentBusy) {
+    agentBusy = true
+    agentBusyAt = Date.now()
+  }
+  agentBusyLast = Date.now()
+  if (tool) agentBusyTool = { name: tool, at: agentBusyLast }
+}
+/** 工具跑完、结果回来：还算忙，但卡片上不该再挂着刚跑完的工具名 */
+function finishAgentTool(): void {
+  touchAgentBusy()
+  agentBusyTool = null
 }
 function isAgentBusy(): boolean {
   // 看门狗：卡死的轮次不能把后面所有子闹钟都吞掉
-  if (agentBusy && Date.now() - agentBusyAt > AGENT_BUSY_TIMEOUT) agentBusy = false
+  if (agentBusy && Date.now() - agentBusyLast > AGENT_BUSY_TIMEOUT) { agentBusy = false; agentBusyTool = null }
   return agentBusy
 }
 
@@ -2962,19 +3029,21 @@ function selfReviewPrompt(cfg: IdentityOptions, promoteAfterDays = 7): string {
   const promoteNote = promoteDays > 0
     ? `\n   - 带「升格候选」的条目来自长期印象满 ${promoteDays} 天的沉淀，优先判入正文；如果正文已有覆盖或冲突，按规则合并/退役，不要因为它是新候选就跳过。`
     : ""
-  return `【后台任务·我是谁·沉淀】每天一次，维护你的自我认知。三份文档（没有就新建）：
+  return `【后台任务·我是谁·沉淀】每天一次，维护你的自我认知。四份文档（没有就新建）：
 - ${SELF_REL}（正文，约 ${max} 字上限，每次会话注入；文件开头那段维护说明必须保持 HTML 注释格式：<!-- 维护说明 …… -->）
 - ${SELF_STAGING_REL}（候选区，可以为空，不限字数）
 - ${SELF_ARCHIVE_REL}（退役区，不限字数）
+- ${OPS_REL}（操作规范，硬上限 ${OPS_MAX_CHARS} 字，每轮注入；改完下一轮立即生效）
 
 步骤：
-1. 读这三份文档，再回看最近 24 小时的对话、日记、印象（用 memory_timeline / memory_search）。
+1. 读这四份文档（操作规范也要先读，别把已有条目丢了），再回看最近 24 小时的对话、日记、印象（用 memory_timeline / memory_search）。
 2. **判旧**：待沉淀里日期早于今天的条目${promoteDays > 0 ? "，以及标了「升格候选」的今天条目" : ""}，逐条决定「并入正文 / 合并进已有条目 / 舍弃」。舍弃的直接删掉，不写存档。${promoteNote}
 3. **改正文**：条目格式 \`- [主题] 一句话\`；新增会把正文撑过 ${max} 字时，把被替换、降级或合并掉的原文写进存档（原文 + 退役日期 + 理由），别硬扩。
 4. **写今天的新候选**：有就写进待沉淀，按 \`## YYYY-MM-DD\` 分组；没有也行，不强求。
 5. **自检**：正文 ≤ ${max} 字（维护说明不算）、存档按时间倒序、待沉淀不留旧日期。
+6. **整理操作规范**：把最近跑通过、值得复用的流程，以及「这件事该先调用哪个 skill / 工具」写成一行一条 \`- 场景 → 做法\`；一次性的、过期的删掉；超过 ${OPS_MAX_CHARS} 字就合并压缩。只写可复用操作，不写心情、不写一次性事件。固定规则「${OPS_RULE}」由代码每轮注入，文件里不用重复。
 
-目标不是写满，是让「我是谁」随经历慢慢变得更准。三份文件都用 ${SELF_REL.replace("/我是谁.md", "/")} 这个相对路径写（基准是 ROOT，不是当前目录）。`
+目标不是写满，是让「我是谁」随经历慢慢变得更准。这几个文件都用 ${SELF_REL.replace("/我是谁.md", "/")} 这个相对路径写（基准是 ROOT，不是当前目录）。`
 }
 
 let ticking = false
@@ -4658,6 +4727,8 @@ export default function (pi: ExtensionAPI) {
       sessionFile,
       start: SELF_START,
       updated: new Date().toISOString(),
+      // 看板「正在忙」：home / cli / 群会话没有桥接的 busy 文件，就从这里读
+      busy: isAgentBusy() ? { since: agentBusyAt, tool: agentBusyTool } : null,
     }
   }
   // 只增不减的小状态文件：时间线游标（每个终端进程一个）、抽屉会话状态；按 mtime 清 7 天前
@@ -4936,6 +5007,8 @@ export default function (pi: ExtensionAPI) {
 
   // 云端模式：别碰机密抽屉（拦常见路数，剩下的靠自觉）
   pi.on("tool_call", async (event: any, ctx: any) => {
+    // 看板「正在忙」的当前工具 + 看门狗活动时间；抽屉判断无论如何都要往下走，先记
+    touchAgentBusy(String(event?.toolName || "工具"))
     const o = config().models
     const curModel = modelIdOf(ctx)
     const onLocal = !!o.local && curModel === o.local
@@ -5069,6 +5142,8 @@ export default function (pi: ExtensionAPI) {
         } catch { /* 没有短期文件就跳过 */ }
       }
     }
+    // 操作规范：每轮随系统提示词注入（和印象/模型规范同一套），文件改了下轮立即生效；所有通道都带
+    if (!prompt.includes(OPS_MARK)) prompt = `${prompt}\n\n${opsBlock()}`
     // 私密资料：不预加载内容，只告诉它在哪；云端模式明确别碰
     if (o.local && !prompt.includes(PRIVATE_HINT_MARK)) {
       const hint = !drawerEnabled()
@@ -5289,10 +5364,13 @@ export default function (pi: ExtensionAPI) {
   pi.on("message_end", async (event: any, ctx: any) => {
     const message = event?.message ?? event
     if (archive(message)) appendTimeline(message, event)
+    // 工具结果回来：这一刻工具已经跑完，卡片别再挂着它的名字
+    if (message?.role === "toolResult") { finishAgentTool(); return }
     if (message?.role !== "assistant") return
     const stop = String(message?.stopReason || "")
     // 工具轮只是中间态；正常收尾/出错才算这一轮结束
     if (stop !== "toolUse") setAgentBusy(false)
+    else touchAgentBusy()
     if (stop === "error") {
       lastTurnBad = true
       const errText = String(message?.errorMessage || "")
@@ -5320,6 +5398,8 @@ export default function (pi: ExtensionAPI) {
 
   // 上下文超限：本轮结束后自动开新会话（QQ/群聊由桥接层换会话并重发，不在这里做）
   pi.on("agent_settled", async (event: any, ctx: any) => {
+    // 兜底：中途被 abort / 没有助手消息就结束的轮次，也让看板的「正在忙」收掉
+    setAgentBusy(false)
     if (pendingTimelineCursor && event?.aborted !== true && !lastTurnBad) {
       try {
         mkdirSync(TIMELINE_SEEN_DIR, { recursive: true, mode: 0o700 })

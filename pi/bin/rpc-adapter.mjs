@@ -14,10 +14,15 @@ export const MSG = {
   messageEnd: "message_end",
   response: "response",
   extensionUIRequest: "extension_ui_request",
+  /** 上下文自动压缩：这一轮还没开跑，会话卡在整理历史里 */
+  compactionStart: "compaction_start",
+  compactionEnd: "compaction_end",
 }
 
 export const isAgentStart = (m) => m?.type === MSG.agentStart
 export const isAgentSettled = (m) => m?.type === MSG.agentSettled
+export const isCompactionStart = (m) => m?.type === MSG.compactionStart
+export const isCompactionEnd = (m) => m?.type === MSG.compactionEnd
 export const isMessageEnd = (m) => m?.type === MSG.messageEnd
 export const isResponse = (m) => m?.type === MSG.response
 export const isExtensionUIRequest = (m) => m?.type === MSG.extensionUIRequest

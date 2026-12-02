@@ -21,10 +21,12 @@ import { homedir } from "node:os"
 import { spawn, spawnSync } from "node:child_process"
 import {
   isResponse, isMessageEnd, isAgentStart, isAgentSettled, isExtensionUIRequest,
+  isCompactionStart, isCompactionEnd,
   isAssistant, isToolUse, isError, isOverflow, errorMessage, settledAborted, responseOk, responseError,
   textOf as rpcTextOf, toolCallOf, reqPrompt, reqAbort, reqAbortBash, reqExtensionUIResponse,
 } from "./rpc-adapter.mjs"
 import { sniffAudioExt, convertSilkToWav } from "./media-sniff.mjs"
+import { busyState } from "./busy-state.mjs"
 import { otherWindowsNote } from "./window-note.mjs"
 
 const HOME = homedir()
@@ -551,6 +553,9 @@ class PiSession {
     /** 当前这一轮的起点与正在跑的工具，给 /show 和看板用 */
     this.turnStartedAt = 0
     this.currentTool = null
+    /** 自动压缩上下文期间 agent 还没开跑，但同样算「忙」 */
+    this.compacting = false
+    this.compactStartedAt = 0
     /** 最后一次收到 pi 任何输出的时间（看门狗用） */
     this.lastEventAt = 0
     /** prompt 串行队列 */
@@ -594,6 +599,8 @@ class PiSession {
     this.closed = true
     this.child = null
     this.running = false
+    this.compacting = false
+    this.compactStartedAt = 0
     this.texts = []
     for (const w of this.waiters.splice(0)) w.reject(new Error("pi exited"))
     // 卡在“等上一轮说完”的调用也要放行，否则私聊链会永远停在这里
@@ -629,6 +636,19 @@ class PiSession {
       this.pendingResponses.delete(msg.id)
       if (responseOk(msg)) p.resolve(msg)
       else p.reject(new Error(responseError(msg)))
+      return
+    }
+    // 自动压缩：pi 在整理这个会话的历史，这期间不会开新轮，也不发 agent_start
+    if (isCompactionStart(msg)) {
+      this.compacting = true
+      this.compactStartedAt = Date.now()
+      log("compaction start", `reason=${msg.reason || "auto"}`)
+      return
+    }
+    if (isCompactionEnd(msg)) {
+      this.compacting = false
+      this.compactStartedAt = 0
+      log("compaction end", `reason=${msg.reason || "auto"}`, msg.errorMessage ? `error=${String(msg.errorMessage).slice(0, 120)}` : "")
       return
     }
     if (isMessageEnd(msg)) {
@@ -714,6 +734,9 @@ class PiSession {
 
   /** 给人看的当前状态：/show 指令和看板都用它 */
   describeBusy() {
+    if (!this.running && this.compacting) {
+      return `正在整理上下文（压缩这个会话），已经 ${fmtSpan(Date.now() - (this.compactStartedAt || Date.now()))}，这一轮还没开跑。`
+    }
     if (!this.running) {
       const idle = this.lastUsed ? Date.now() - this.lastUsed : -1
       return idle >= 0 ? `没在忙。上次动过是 ${fmtSpan(idle)} 前。` : "没在忙。"
@@ -816,6 +839,8 @@ class PiSession {
     this.ackSent = false
     this.lastOverflow = false
     this.running = false
+    this.compacting = false
+    this.compactStartedAt = 0
     this.currentTool = null
     this.texts = []
     delete state.piSessionFile
@@ -1238,11 +1263,20 @@ async function handleOwnerCommand(msg, cmd) {
     return
   }
   if (cmd === "/show") {
-    await reply(!pi.running && privateBusy ? "正在整理你刚发的几条消息（投递复核）。" : pi.describeBusy())
+    await reply(!pi.running && pi.compacting
+      ? pi.describeBusy()
+      : !pi.running && privateBusy ? "正在整理你刚发的几条消息（投递复核）。" : pi.describeBusy())
     return
   }
   if (cmd === "/stop") {
     // grace / 复核等待期间 pi.running 可能是 false，但这边还有待处理的积压
+    if (!pi.running && pi.compacting) {
+      privateStopRequested = true
+      await reply(privateBusy
+        ? "正在整理上下文（压缩会话），压缩本身停不了；等它走完，刚发的那条就不回了。"
+        : "正在整理上下文（压缩会话），压缩本身停不了；这一轮跑完我再说。")
+      return
+    }
     if (!pi.running && !privateBusy) { await reply("没在忙，不用停。"); return }
     privateStopRequested = true
     if (!pi.running) { await reply("好，停了。"); return }
@@ -1532,14 +1566,24 @@ async function pollOutbox() {
 
 // ———————————————— 当前状态 / 看板中断 ————————————————
 const BUSY_FILE = join(ROOT, "busy-qq.json")
+/** 忙的起点只定一次：进程每 2 秒重写一次文件，重算的话秒表永远停在 0～2 秒 */
+let busySince = 0
 function writeBusy() {
   try {
-    const busy = pi.running || privateBusy
-    const data = busy
+    const st = busyState(busySince, {
+      running: pi.running,
+      privateBusy,
+      compacting: pi.compacting,
+      turnStartedAt: pi.turnStartedAt,
+      compactStartedAt: pi.compactStartedAt,
+    })
+    busySince = st.busy ? st.since : 0
+    const data = st.busy
       ? {
           running: true,
-          since: pi.turnStartedAt || Date.now(),
-          tool: pi.currentTool ? { name: pi.currentTool.name, args: toolArgSummary(pi.currentTool.args), at: pi.currentTool.at } : null,
+          since: st.since,
+          phase: st.phase,
+          tool: pi.running && pi.currentTool ? { name: pi.currentTool.name, args: toolArgSummary(pi.currentTool.args), at: pi.currentTool.at } : null,
           updated: new Date().toISOString(),
         }
       : { running: false, updated: new Date().toISOString() }
@@ -1565,6 +1609,13 @@ async function abortFromBoard(id) {
       writeFileSync(join(ackDir, `${id}-qq.json`), JSON.stringify({ ok, msg }))
     } catch { /* ignore */ }
   }
+  if (!pi.running && pi.compacting) {
+    privateStopRequested = true
+    ack(true, privateBusy
+      ? "正在整理上下文（压缩会话），压缩本身停不了；等它走完，刚才那条就不回了"
+      : "正在整理上下文（压缩会话），压缩本身停不了；这一轮跑完再收尾")
+    return
+  }
   if (!pi.running && !privateBusy) { ack(true, "本来就没在忙"); return }
   privateStopRequested = true
   if (!pi.running) { ack(true, "已停下，正在整理的消息不回了"); return }
@@ -1582,7 +1633,8 @@ async function abortFromBoard(id) {
 // 静默看门狗：一轮超过 idleTimeoutSec 没有任何事件，就认定卡死，掐掉重来
 let watchdogBusy = false
 async function idleWatchdog() {
-  if (watchdogBusy || !pi.running || !idleTimeoutSec) return
+  // 压缩上下文可能长时间不吐事件，别当成卡死掐掉
+  if (watchdogBusy || !pi.running || pi.compacting || !idleTimeoutSec) return
   const since = pi.lastEventAt || pi.turnStartedAt || Date.now()
   const idle = Date.now() - since
   if (idle < idleTimeoutSec * 1000) return

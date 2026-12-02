@@ -249,16 +249,24 @@ function sessions() {
     .map((f) => readJson(join(STATUS_DIR, f), null))
     .filter((s) => s && s.roleKey)
     .map((s) => {
-      // QQ 桥接会把自己当前在跑什么写进 busy-qq.json
-      const busy = s.roleKey === "qq" ? readJson(join(ROOT, "busy-qq.json"), null) : null
-      const fresh = busy && Date.now() - Date.parse(busy.updated || 0) < 15_000
+      // 扩展每 5 秒把 agentBusy 写进 status（home / cli / 群都靠它）
+      const fromStatus = s.busy && Number(s.busy.since) > 0
+        ? { since: Number(s.busy.since), tool: s.busy.tool || null, phase: s.busy.phase || null }
+        : null
+      // QQ 桥接的 busy-qq.json 更全（含缓冲/投递复核），优先用它
+      const file = s.roleKey === "qq" ? readJson(join(ROOT, "busy-qq.json"), null) : null
+      const fresh = file && Date.now() - Date.parse(file.updated || 0) < 15_000
+      // 桥接文件新鲜就以它为准：它说闲就是闲，别再被扩展 5 秒前的残留 status 按住
+      const busy = fresh
+        ? (file.running ? { since: Number(file.since) || 0, tool: file.tool || null, phase: file.phase || null } : null)
+        : fromStatus
       return {
         roleKey: s.roleKey,
         model: s.model || "",
         updated: s.updated || "",
         pid: s.pid,
         sessionId: s.sessionId || "",
-        busy: fresh && busy.running ? { since: busy.since || 0, tool: busy.tool || null } : null,
+        busy,
       }
     })
     .filter((s) => s.model)
@@ -556,6 +564,7 @@ function memoryGraph(limit = 400) {
     { file: "心情-存档.md", label: "心情·存档", satelliteOf: "心情.md" },
     { file: "用户画像.md", label: "用户画像" },
     { file: "模型使用规范.md", label: "模型规范" },
+    { file: "操作规范.md", label: "操作规范" },
     { file: "化形表.md", label: "化形" },
     { file: "印象.md", label: "长期印象" },
     { file: "印象-短期.md", label: "短期印象" },
@@ -796,7 +805,7 @@ const server = http.createServer(async (req, res) => {
       const id = String(url.searchParams.get("id") || "")
       if (!id) return json(res, 400, { error: "missing id" })
       if (id.startsWith("doc-")) {
-        const allowed = new Set(["我是谁.md", "我是谁-待沉淀.md", "我是谁-存档.md", "心情.md", "心情-存档.md", "用户画像.md", "模型使用规范.md", "化形表.md", "印象.md", "印象-短期.md"])
+        const allowed = new Set(["我是谁.md", "我是谁-待沉淀.md", "我是谁-存档.md", "心情.md", "心情-存档.md", "用户画像.md", "模型使用规范.md", "操作规范.md", "化形表.md", "印象.md", "印象-短期.md"])
         const file = id.slice(4)
         if (!allowed.has(file)) return json(res, 404, { error: "not found" })
         const path = join(WORLD, "identity", file)
