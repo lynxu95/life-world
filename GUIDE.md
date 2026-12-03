@@ -199,7 +199,7 @@ lwctl update [--no-restart]  # 拉代码 + 重装脚本/提示词；数据/配�
 | 工具一个都没有 | 确认 `./pi/install.sh --global` 跑过、扩展软链在；重启 pi |
 | QQ 没反应 | `pgrep -af pi-qq-bridge`；`tail qq-bridge.log`；`lwctl restart qq` |
 | 模型切不过去 | 看 `~/.pi/agent/models.json` 的 provider / key；`lwctl status` 看会话 |
-| 上下文超限 | 会自动换新会话（QQ 桥接；home/CLI 轮次结束后） |
+| 上下文超限 / 长会话 | QQ、home 会在下一轮开始前自动换新会话；大窗口模型接近窗口 60% 也会换，不再常规压缩（手动 `/compact` 仍可用） |
 | 看板打不开 | `lwctl board status`；端口是否被占；`board.host` 是否只绑了本机 |
 | 升级后行为没变 | `./pi/install.sh --global` 后重启对应窗口（`lwctl restart all`） |
 | 重启机器后不说话 | 重启不会自动拉起，手动跑一次 `lwctl start`（或对应平台的 `start-*.sh`） |

@@ -15,6 +15,16 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.16] - 2026-12-03
+
+### 修复
+
+- **空闲换会话一直没有真正生效**：事件处理器拿到的是 `ExtensionContext`，没有 `newSession()`（那是 `ExtensionCommandContext` 才有的方法）；原来的 `ctx.newSession?.()` 被可选链静默吞掉，日志却一直报「new session」。结果 QQ 会话从 11-20 长到 12-03（22MB、6 次压缩），pi 的自动压缩成了唯一的「上下文管理」。
+- 换会话改由宿主进程执行：QQ 桥接在下一轮开始前检查 `session.idleRefreshMinutes` / `refreshQq`（看板可改，热读），启动时也会判断旧会话是否过期并不再 resume；home-rpc 在空闲时或收到标记后重启子进程。扩展只落 `session-rotate-<role>.json` 标记。
+- QQ / home 不再走 pi 的常规压缩：大窗口模型（≥100k）下 `session_before_compact` 在 `threshold` 时取消并落换会话请求，上下文到窗口 60% 也会提前落标记；小窗口（<100k）仍交给 pi 压缩兜底。手动 `/compact` 和真溢出急救压缩保留。群聊、终端不受影响。
+- 审查后补的边缘修复：`home-rpc` 的 `agent_start` 分支不再 `return` 吞掉同 chunk 的 `agent_settled`；换会话前先等在途回合收尾；新会话清掉残留的 rotate/overflow 标记；启动时旧 state 没有 `lastTurnAt` 且会话超过 2MB 直接换新；budget 只对大窗口模型（≥100k）生效并避开排队唤醒/连续在场；host 侧 `idleRefreshMinutes` 缺省按 30 处理，与看板/扩展一致。
+- 新增 `pi/tests/session-rotate.test.mjs`：启动过期、标记换会话、关闭空闲刷新、旧 state 大会话迁移、home 标记换会话共 14 项；新增 `pi/tests/session-budget.test.mjs`：接近窗口上限时落 budget 标记且不产生 compaction 条目。
+
 ## [1.18.15] - 2026-12-03
 
 ### 修复

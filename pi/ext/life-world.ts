@@ -2170,7 +2170,7 @@ async function ensureWeatherToday(): Promise<string> {
 }
 
 // ———————— 活动 / 子闹钟 ————————
-/** 上下文超限：QQ/群聊交给桥接层换会话；home/CLI 在本轮结束后自己开新会话 */
+/** 上下文超限：QQ/群聊交给桥接层换会话；home 交给 home-rpc */
 let contextOverflowPending = false
 function isContextOverflow(text: string): boolean {
   return /context window|exceeds the context|too many tokens|maximum context/i.test(String(text || ""))
@@ -2182,6 +2182,32 @@ function markContextOverflow(roleKey: string, err: string): void {
       at: Date.now(), roleKey, error: String(err || "").slice(0, 300),
     }))
   } catch { /* ignore */ }
+}
+/**
+ * 换会话请求。
+ * 事件处理器拿到的是 ExtensionContext，没有 newSession()（那是命令上下文才有的方法）；
+ * 在事件里直接调 ctx.newSession?.() 只会静默失败。所以这里只落标记，
+ * 由宿主进程（qq 桥接 / home-rpc）在下一轮开始前真正换会话。
+ */
+function markSessionRotate(roleKey: string, reason: string, detail = ""): void {
+  if (CHANNEL === "group" || ROLE === "cli") return
+  try {
+    atomicWrite(join(ROOT, `session-rotate-${safeRoleKey(roleKey)}.json`), JSON.stringify({
+      at: Date.now(), roleKey, reason, detail: String(detail || "").slice(0, 200),
+    }))
+    log(`session rotate requested · ${reason}${detail ? ` · ${detail}` : ""}`)
+  } catch (e) { log(`session rotate marker failed · ${String(e)}`) }
+}
+function clearSessionRotate(roleKey: string, reasons?: string[]): void {
+  const f = join(ROOT, `session-rotate-${safeRoleKey(roleKey)}.json`)
+  // 只清指定原因，别把同时存在的 idle 轮换请求一起吞掉
+  if (reasons) {
+    try {
+      const j = JSON.parse(readFileSync(f, "utf8"))
+      if (!reasons.includes(String(j?.reason || ""))) return
+    } catch { return }
+  }
+  try { unlinkSync(f) } catch { /* ignore */ }
 }
 
 /** agent 是否正在跑一轮；子闹钟到点时正忙就跳过，不排队 */
@@ -5420,6 +5446,28 @@ export default function (pi: ExtensionAPI) {
     }
   })
 
+  // 不让 pi 自动压缩 QQ/home 的会话：到阈值就落一个换会话请求，下一轮用新会话。
+  // 手动 /compact 保留；群聊与终端也不接管。溢出恢复（reason=overflow）仍允许压缩，
+  // 那是本轮的急救，不按常规路径处理。
+  pi.on("session_before_compact", async (event: any, ctx: any) => {
+    const reason = String(event?.reason || "")
+    if (reason === "manual" || reason === "overflow") return
+    if (CHANNEL === "group" || ROLE === "cli") return
+    if (ROLE !== "home" && CHANNEL !== "qq") return
+    // 小窗口模型（<100k）留给 pi 自己压缩：系统提示词本身就可能占掉一半，
+    // 60% 预算换会话会变成每轮都杀进程重开，反而更糟。
+    if (Number(ctx?.model?.contextWindow || 0) < 100000) return
+    const before = Number(event?.preparation?.tokensBefore || 0)
+    markSessionRotate(roleKey, "budget", `tokensBefore=${before || "?"}`)
+    log("compaction suppressed · rotate queued")
+    return { cancel: true }
+  })
+
+  // 真溢出急救压缩成功后，上下文已经降下来了：清掉之前落的换会话标记，别再多换一次
+  pi.on("session_compact", async (event: any) => {
+    if (String(event?.reason || "") === "overflow") clearSessionRotate(roleKey, ["budget", "overflow"])
+  })
+
   // 上下文超限：本轮结束后自动开新会话（QQ/群聊由桥接层换会话并重发，不在这里做）
   pi.on("agent_settled", async (event: any, ctx: any) => {
     // 兜底：中途被 abort / 没有助手消息就结束的轮次，也让看板的「正在忙」收掉
@@ -5448,13 +5496,12 @@ export default function (pi: ExtensionAPI) {
       contextOverflowPending = false
       idleRefreshDue = false
       if (CHANNEL === "qq" || CHANNEL === "group") return
-      try {
-        const r = await ctx?.newSession?.()
-        log(`auto new session · context overflow${r?.cancelled ? " (cancelled)" : ""}`)
-      } catch (e) { log(`auto new session failed · ${String(e)}`) }
+      if (ROLE === "home") { markSessionRotate(roleKey, "overflow"); return }
+      log("context overflow · 终端会话不自动换，需要时用 /new")
       return
     }
-    // 空闲懒刷新：这一轮是「闲了很久之后的第一轮」，跑完就换新会话
+    // 空闲懒刷新：只落换会话请求，真正切换由宿主在下一轮开始前做。
+    // 事件上下文没有 newSession()，在这里调只会静默失败。
     if (idleRefreshDue) {
       idleRefreshDue = false
       // 被打断/报错的回合不换：用户多半还要接着刚才的话题重试
@@ -5464,10 +5511,18 @@ export default function (pi: ExtensionAPI) {
       // 连续在场/群聊不换：连续模式轮与轮之间本来就很短，群聊由桥接回收
       if (CHANNEL === "group") return
       if (activeContinuous(readWorldStrict())) return
-      try {
-        const r = await ctx?.newSession?.()
-        log(`idle refresh · new session after ${Math.round(idleGapMs / 60000)}m idle${r?.cancelled ? " (cancelled)" : ""}`)
-      } catch (e) { log(`idle refresh failed · ${String(e)}`) }
+      markSessionRotate(roleKey, "idle", `${Math.round(idleGapMs / 60000)}m`)
+    }
+    // 上下文预算：大窗口模型到 60% 就换会话（小窗口仍交给 pi 的压缩兜底）。
+    // 和 idle 一样避开被打断/出错/有排队唤醒/连续在场的回合，别把还要接的话吞掉。
+    if (ROLE === "home" || CHANNEL === "qq") {
+      const safe = event?.aborted !== true && !lastTurnBad && !wakeQueuedThisTurn && !activeContinuous(readWorldStrict())
+      if (safe) try {
+        const usage = ctx?.getContextUsage?.()
+        if (usage && typeof usage.percent === "number" && usage.percent >= 60 && Number(usage.contextWindow) >= 100000) {
+          markSessionRotate(roleKey, "budget", `${Math.round(usage.percent)}% of ${usage.contextWindow}`)
+        }
+      } catch { /* ignore */ }
     }
   })
 

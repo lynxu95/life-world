@@ -143,6 +143,44 @@ let state = readJson(STATE_FILE, {})
 function saveState() { writeJson(STATE_FILE, state) }
 mkdirSync(SESSION_DIR, { recursive: true, mode: 0o700 })
 
+// ———————————————— 会话轮换 ————————————————
+// 间隔从 life-world.json 的 session.idleRefreshMinutes 热读，不写死；看板改完下一轮生效。
+function sessionCfgLive() {
+  try { return readJson(CONFIG_FILE, {}).session || {} } catch { return {} }
+}
+function idleRefreshMs() {
+  const raw = sessionCfgLive().idleRefreshMinutes
+  // 缺省跟扩展/看板一致用 30；显式 0 或负数表示关闭
+  if (raw === undefined || raw === null || raw === "") return 30 * 60_000
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return 30 * 60_000
+  if (n <= 0) return 0
+  return Math.max(1, Math.min(1440, Math.round(n))) * 60_000
+}
+function qqRefreshEnabled() {
+  return sessionCfgLive().refreshQq === true
+}
+/** 上一次回合结束的时间；老状态没有 lastTurnAt 时退回会话文件 mtime */
+function sessionLastAt(sessionFile = "") {
+  const saved = Number(state.lastTurnAt)
+  if (Number.isFinite(saved) && saved > 0) return saved
+  try { return sessionFile ? statSync(sessionFile).mtimeMs : 0 } catch { return 0 }
+}
+const ROTATE_MARKER = join(ROOT, "session-rotate-qq.json")
+/** 扩展只落标记（事件上下文不能换会话），真正切换由桥接在下一轮开始前做 */
+function takeRotateMarker() {
+  try {
+    if (!existsSync(ROTATE_MARKER)) return null
+    let j = null
+    try { j = JSON.parse(readFileSync(ROTATE_MARKER, "utf8")) } catch { /* 坏文件也删掉，别一直留着 */ }
+    // 删不掉就先不换：否则同一个标记会被下一轮重复消费，白杀一次进程
+    try { unlinkSync(ROTATE_MARKER) } catch { return null }
+    if (!j || j.roleKey !== "qq" || !(Number(j.at) > 0)) return null
+    if (Date.now() - Number(j.at) > 12 * 3600_000) return null
+    return j
+  } catch { return null }
+}
+
 // ———————————————— OneBot ————————————————
 let ws = null
 let wsReady = false
@@ -680,13 +718,16 @@ class PiSession {
       this.running = true
       this.turnStartedAt = Date.now()
       this.currentTool = null
+      // 回合一开始就落一次时间：桥接如果在长回合中途重启，启动检查不会把在途会话误判成「闲了很久」
+      if (this.channel === "qq") { state.lastTurnAt = Date.now(); saveState() }
       return
     }
     if (isAgentSettled(msg)) {
       this.running = false
       this.currentTool = null
-      // 扩展可能在本轮里换了新会话（空闲懒刷新）：重新问一次 sessionFile，
-      // 否则桥接重启时会拿旧文件把长会话接回来
+      // 记下回合结束时间，下一轮据此判断是否已经闲够久（落盘，重启也不丢）
+      if (this.channel === "qq") { state.lastTurnAt = Date.now(); saveState() }
+      // 保险：同步一次 sessionFile，避免桥接重启后接错文件
       this.syncSessionFile()
       const collected = this.texts.splice(0)
       // 被中断的这一轮不要半截回复（msg.aborted 是 pi 自己的信号）
@@ -801,11 +842,22 @@ class PiSession {
   /** 上下文超限：自动换新会话，并把同一条重发一次；其它错误不处理 */
   async promptWithRecovery(text, images = [], timeoutMs = 0) {
     this.overflowReset = false
-    // 上一轮留下的超限标记：先换会话，别在旧会话上再撞一次
-    if (this.takeOverflowMarker()) {
-      log("context overflow marker · reset before prompt", this.name)
+    // 换会话请求：扩展落标记（空闲 / 上下文预算 / 压缩前），或桥接自己算到空闲到期。
+    // 都在这一轮开始前切；如果还有回合在跑，先等它收尾，等不到就这轮先不切，别把在途回合杀掉。
+    const canRotate = this.running ? await this.waitIdle(10000) : true
+    if (!canRotate) log("session rotate deferred · still running", this.name)
+    const rot = canRotate && this.channel === "qq" ? takeRotateMarker() : null
+    const idleMs = canRotate && this.channel === "qq" ? idleRefreshMs() : 0
+    const lastAt = canRotate && this.channel === "qq" ? sessionLastAt(this.sessionFile) : 0
+    const idleDue = idleMs > 0 && qqRefreshEnabled() && lastAt > 0 && Date.now() - lastAt >= idleMs
+    const overflow = canRotate ? this.takeOverflowMarker() : false
+    if (rot || idleDue || overflow) {
+      const why = rot?.reason || (overflow ? "overflow" : "idle")
+      const detail = rot?.detail || (idleDue ? `${Math.round((Date.now() - lastAt) / 60000)}m` : "")
+      log("session rotate ·", this.name, why, detail)
       await this.newSession()
-      this.overflowReset = true
+      // 只有真超限才提示用户；空闲/预算换会话是静默的
+      this.overflowReset = !!overflow
     }
     let texts = await this.prompt(text, images, timeoutMs)
     let hit = this.lastOverflow
@@ -846,12 +898,41 @@ class PiSession {
     this.currentTool = null
     this.texts = []
     delete state.piSessionFile
+    // 新会话从零开始：清掉旧的回合时间，否则下一轮又会被判成「空闲到期」
+    delete state.lastTurnAt
+    // 已经换过会话了：残留的换会话/溢出标记一并清掉，避免下一轮再白换一次
+    if (this.channel === "qq") { try { unlinkSync(ROTATE_MARKER) } catch { /* ignore */ } }
+    try { unlinkSync(this.overflowMarkerPath()) } catch { /* ignore */ }
     saveState()
     this.start()
   }
 }
 
-const pi = new PiSession({ channel: "qq", name: "qq-chat", sessionFile: state.piSessionFile || "" })
+/** 启动时恢复会话：如果上次回合已经闲过配置的分钟数，就不 resume 旧文件，直接开新的 */
+function resumeSessionFile() {
+  const file = String(state.piSessionFile || "")
+  if (!file) return ""
+  const idle = idleRefreshMs()
+  const lastAt = sessionLastAt(file)
+  // 旧版本 state 没有 lastTurnAt：如果会话已经很大（升级前那种长会话），直接换新的，
+  // 不再把几十 MB 的上下文接回来。
+  let legacyHuge = false
+  if (!(Number(state.lastTurnAt) > 0)) {
+    try { legacyHuge = statSync(file).size > 2 * 1024 * 1024 } catch { legacyHuge = false }
+  }
+  // 迁移保护不受 refreshQq / idle 开关影响：旧版本没有 lastTurnAt 的大会话必须换掉，
+  // 否则升级后第一条消息仍会把几十 MB 上下文接回来。
+  if (legacyHuge || (idle > 0 && qqRefreshEnabled() && lastAt > 0 && Date.now() - lastAt >= idle)) {
+    log("session stale at startup · new session", legacyHuge ? "legacy huge session" : `${Math.round((Date.now() - lastAt) / 60000)}m`)
+    delete state.piSessionFile
+    delete state.lastTurnAt
+    saveState()
+    return ""
+  }
+  return file
+}
+
+const pi = new PiSession({ channel: "qq", name: "qq-chat", sessionFile: resumeSessionFile() })
 
 // ———————————————— typing ————————————————
 let typingTimer = null
