@@ -15,6 +15,13 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.12] - 2026-12-03
+
+### 修复
+
+- **Windows `.bat` 路径与编码**：`%~dp0` 末尾的反斜杠会转义 `wslpath` 参数里的引号，导致 `unexpected EOF while looking for matching "`；现在先去掉尾部反斜杠再转换。
+- 三个 `.bat` 的提示改为纯 ASCII，避免非 UTF-8 代码页把中文误解析成命令（此前会报 `'盘（例如' is not recognized`）。
+
 ## [1.18.11] - 2026-12-03
 
 ### 新增

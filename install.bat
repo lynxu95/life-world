@@ -1,44 +1,47 @@
 @echo off
 setlocal EnableExtensions
-chcp 65001 >nul
 
 where wsl.exe >nul 2>nul
 if errorlevel 1 (
-  echo [life-world] 没检测到 WSL。
-  echo 请先安装 WSL2 和一个 Linux 发行版（例如在管理员 PowerShell 里执行：wsl --install -d Ubuntu），装好后再双击本文件。
+  echo [life-world] WSL not found.
+  echo Install WSL2 first. In an admin PowerShell run: wsl --install -d Ubuntu
   pause
   exit /b 1
 )
 
 wsl.exe -- true >nul 2>nul
 if errorlevel 1 (
-  echo [life-world] WSL 在，但没有可用的发行版。
-  echo 请先在管理员 PowerShell 里执行：wsl --install -d Ubuntu，装好后再双击本文件。
+  echo [life-world] WSL is installed, but no Linux distro is available.
+  echo Install one first. In an admin PowerShell run: wsl --install -d Ubuntu
   pause
   exit /b 2
 )
 
+set "HERE=%~dp0"
+rem %~dp0 always ends with a backslash; strip it before passing to wslpath
+set "HERE=%HERE:~0,-1%"
 set "WSLDIR="
-for /f "usebackq delims=" %%i in (`wsl.exe wslpath -a -u "%~dp0"`) do set "WSLDIR=%%i"
+for /f "usebackq delims=" %%i in (`wsl.exe wslpath -a -u "%HERE%"`) do set "WSLDIR=%%i"
 if not defined WSLDIR (
-  echo [life-world] 无法把当前目录转换成 WSL 路径。
-  echo 建议把仓库 clone 到 Windows 盘（例如 C:\life-world），不要在 WSL 内部双击。
+  echo [life-world] Cannot convert this folder to a WSL path.
+  echo Clone the repo on a Windows drive, for example C:\life-world, then run install.bat there.
   pause
   exit /b 3
 )
 
-echo [life-world] 仓库：%WSLDIR%
-echo [life-world] 开始在 WSL 里安装依赖和插件（可能会提示输入 sudo 密码）...
+echo [life-world] Repo: %WSLDIR%
+echo [life-world] Installing dependencies and life-world in WSL...
+echo [life-world] A sudo password prompt may appear.
 wsl.exe -- bash -lc "cd '%WSLDIR%' && bash pi/install-windows.sh"
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (
   echo.
-  echo [life-world] 安装失败（退出码 %RC%）。
+  echo [life-world] Install failed, exit code %RC%.
   pause
   exit /b %RC%
 )
 
 echo.
-echo [life-world] 安装完成。以后双击 start-life-world.bat 启动。
+echo [life-world] Done. Double-click start-life-world.bat to start.
 pause
 exit /b 0
