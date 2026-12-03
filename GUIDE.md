@@ -47,6 +47,8 @@
 | 技能 | `skills/own`（自制）/ `skills/downloaded`（下载）；`skill_list` / `skill_read` / `skill_run` / `skill_toggle` |
 | MCP | `~/.pi/agent/mcp.json` 配的 MCP 在 qq/群、home、子代理和 cli 终端可用（默认 codemode/tool-search 懒加载；`direct` 会多等约 10 秒）；api 网关不加载 |
 | 看板 | 会话 / 模型 / 日程 / 用量 / 记忆星图 / 日记 / 日志 / 快照 |
+| Windows 安装 | 双击 clone 根目录的 `install.bat`：检测 WSL，自动装 git/tmux/pi 和 life-world |
+| Windows 启动 | 双击 clone 根目录的 `start-life-world.bat`；停止用 `stop-life-world.bat`（走 WSL 默认发行版） |
 | QQ | 私聊 / 群聊、语音 / 图片 / 文件；`reach_out` 主动找人 |
 | 看视频 / 听音频 / 看图 | `perceive`；主模型自己能看的图片直接用 `read` |
 | 换模型 | `switch_model` / 看板 / `lwctl set`；自动切换、本地保护、本地锁定都只在 `models.autoFailoverRoles` 名单里的会话生效（默认 qq / home，看板「模型设置 → 生效会话」勾选） |

@@ -69,7 +69,7 @@
 
 ## 安装
 
-**要求**
+**通用要求**
 
 | 项 | 说明 |
 |---|---|
@@ -79,29 +79,60 @@
 | 常驻 | `tmux`（QQ 桥接和家会话跑在里面；`lwctl start` 一键拉起，不注册开机项） |
 | 可选 | `imagemagick` 或 `ffmpeg`（超大 QQ 图片自动缩）；OneBot v11 服务端（跑 QQ 桥接才需要）；Chrome（浏览器工具，没有也能用，只是少了真浏览器） |
 
-### 1. 装 pi
+### Linux
 
 ```bash
-curl -fsSL https://pi.dev/install.sh | sh
-# 或：npm install -g --ignore-scripts @earendil-works/pi-coding-agent
-pi --version   # 1.5.0+
-```
+# 1) 依赖
+sudo apt install -y git tmux curl          # Debian/Ubuntu；Fedora 用 dnf，Arch 用 pacman
+curl -fsSL https://pi.dev/install.sh | sh  # 装 pi（自带 Node）
+pi --version                               # 1.5.0+
 
-`pi` 常装在 `~/.local/bin` 或 `~/.pi/agent/bin`，记得进 PATH；tmux 新窗口不读 `.zshrc`，脚本里可用 `PI_BIN=/绝对路径/pi`。
-
-### 2. 装 life-world
-
-```bash
+# 2) clone + 安装
 git clone -b pi-agent-adv https://github.com/lynxu95/life-world
 cd life-world
-./pi/install.sh --global     # 所有 pi 会话加载；只想在仓库目录用改成 --project
+./pi/install.sh --global                   # 只想在仓库目录用：--project
+
+# 3) 启动
+~/.local/share/life-world/bin/lwctl start
 ```
 
-安装脚本会：检查 pi 版本（低于 1.5.0 会警告）和运行环境、建世界目录、复制颜文字库、生成世界规则（`pi/prompt/world.md`）与按需手册（`~/.local/share/life-world/help.md`）、软链扩展，并把 `browser-*`、`rpc-adapter.mjs`、`pi-qq-bridge.mjs`、`pi-home-rpc.mjs`、`lwctl`、`lwboard` 等放进 `~/.local/share/life-world/bin/`。
+长期常驻推荐 Linux。可选：`ffmpeg` / `imagemagick`（大图自动缩）、`pilk`（QQ 语音解码）、OneBot v11 服务端（跑 QQ 桥接才需要）。
 
-### 3. 配模型
+### macOS
 
-在线模型：容器里跑 `pi` → `/login deepseek`（或设 `DEEPSEEK_API_KEY`）。
+```bash
+# 1) 依赖（建议先装 Homebrew）
+brew install tmux
+curl -fsSL https://pi.dev/install.sh | sh
+pi --version
+
+# 2) clone + 安装
+git clone -b pi-agent-adv https://github.com/lynxu95/life-world
+cd life-world
+./pi/install.sh --global
+
+# 3) 启动
+bash ~/.local/share/life-world/bin/start-macos.sh
+```
+
+`start-macos.sh` 会自动把 Homebrew 的 node/tmux 补进 PATH。macOS 已适配，但长期常驻（心跳、桥接、看板）仍推荐 Linux。
+
+### Windows（WSL2，原生 Windows 不支持）
+
+1. 管理员 PowerShell 里装 WSL2 和发行版：
+   ```powershell
+   wsl --install -d Ubuntu
+   ```
+2. 把仓库 clone 到 **Windows 盘**（例如 `C:\life-world`，WSL 里是 `/mnt/c/life-world`）。
+3. 双击 clone 根目录的 **`install.bat`**：检测 WSL → 在 WSL 里装 git/tmux/pi → 执行 `./pi/install.sh --global`。中途可能提示输入 sudo 密码。
+4. 在 WSL 里配模型（见下）。
+5. 双击 **`start-life-world.bat`** 启动（自动打开看板），**`stop-life-world.bat`** 停止。
+
+手动安装也可以：WSL 里 `cd /mnt/c/life-world && ./pi/install.sh --global`（依赖自己装）。默认发行版不是安装目标时，设环境变量 `LIFE_WORLD_WSL_DISTRO`；QQ 桥接要连 Windows 侧 OneBot 时，把 `bridge.wsUrl` 改成 Windows 主机地址（`start-wsl.sh` 会打印地址）。
+
+### 配模型
+
+在线模型：跑 `pi` → `/login deepseek`（或设 `DEEPSEEK_API_KEY`）。
 
 本地模型：在 `~/.pi/agent/models.json` 注册 provider，例如：
 
@@ -120,9 +151,13 @@ cd life-world
 
 然后在 `life-world.json` 的 `models` 段写 `local` / `cloud`（见下）。
 
-### 4. 常驻
+### 安装脚本做了什么
 
-一条命令起全部（看板 + tmux 里的 QQ 桥接和家会话）：
+`./pi/install.sh --global` 会检查 pi 版本（低于 1.5.0 警告）和运行环境、建世界目录、复制颜文字库、生成世界规则（`pi/prompt/world.md`）与按需手册（`~/.local/share/life-world/help.md`）、软链扩展，并把 `browser-*`、`rpc-adapter.mjs`、`pi-qq-bridge.mjs`、`pi-home-rpc.mjs`、`lwctl`、`lwboard` 等放进 `~/.local/share/life-world/bin/`。
+
+模式：`--global`（默认，所有 pi 会话加载）、`--project`（只在仓库目录生效）、`--uninstall` / `--project-uninstall`（卸载扩展，世界数据保留）。
+
+### 常驻与启动
 
 ```bash
 ~/.local/share/life-world/bin/lwctl start   # 按当前平台自动挑启动脚本
@@ -131,17 +166,18 @@ cd life-world
 
 `start` 不会起重复实例，但会**重启**已经开着的 qq / home 窗口（QQ 桥接会短暂断连一下）。
 
-也可以用平台脚本，路径在 `~/.local/share/life-world/bin/`：
+也可以用平台脚本：
 
 ```bash
 bash ~/.local/share/life-world/bin/start-linux.sh    # Linux
-bash ~/.local/share/life-world/bin/start-macos.sh    # macOS（Homebrew 的 node/tmux 会自动补进 PATH）
+bash ~/.local/share/life-world/bin/start-macos.sh    # macOS（自动补 Homebrew 的 node/tmux）
 bash ~/.local/share/life-world/bin/start-wsl.sh      # WSL（额外提示桥接到 Windows 侧 OneBot 的地址）
 # 三个脚本都支持 --stop
 ```
 
-**不注册任何开机项**：重启之后自己跑一下这条就行。想让它开机自动跑，
-接你自己的 cron / systemd / 登录项都可以，脚本本身不碰系统配置。
+**Windows 双击**：clone 根目录的 `start-life-world.bat` / `stop-life-world.bat`；启动成功会自动打开 `http://127.0.0.1:8099/` 看板。可用 `LIFE_WORLD_WSL_DISTRO` 指定发行版。
+
+**不注册任何开机项**：重启之后自己跑一下就行；想开机自动跑，接自己的 cron / systemd / 登录项，脚本本身不碰系统配置。
 
 ### 首次启动
 

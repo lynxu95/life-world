@@ -146,6 +146,9 @@ ensure_world() {
   # 三平台的启动脚本（不注册开机项，自己决定什么时候跑）
   cp "$SRC"/bin/start-*.sh "$ROOT/bin/" 2>/dev/null || true
   chmod +x "$ROOT/bin"/start-*.sh 2>/dev/null || true
+  # Windows 双击入口（仓库根目录有原件，安装后 $ROOT/bin 里有一份）
+  cp "$SRC"/../start-life-world.bat "$SRC"/../stop-life-world.bat "$SRC"/../install.bat "$ROOT/bin/" 2>/dev/null || true
+  cp "$SRC"/install-windows.sh "$ROOT/bin/install-windows.sh" 2>/dev/null || true
   chmod +x "$ROOT/bin/lwctl" 2>/dev/null || true
   # 桥接/家会话默认从 ../ext 找扩展；装到 bin/ 后要有一份对应位置
   mkdir -p "$ROOT/ext"

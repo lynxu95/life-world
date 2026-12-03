@@ -15,6 +15,14 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.11] - 2026-12-03
+
+### 新增
+
+- **Windows 双击安装**：仓库根目录的 `install.bat`，检测 WSL 后自动在 WSL 里安装 git/tmux/pi，再执行 `pi/install.sh --global`；没有 WSL 或发行版时只提示、不动系统。
+- **Windows 双击启动**：仓库根目录的 `start-life-world.bat` / `stop-life-world.bat`，在 clone 根目录直接双击即可；调用 WSL 默认发行版执行 `start-wsl.sh`，启动成功后自动打开看板。可用 `LIFE_WORLD_WSL_DISTRO` 指定发行版；安装时也会复制一份到 `$ROOT/bin`。
+- 前提仍然是 WSL 里已安装 life-world；原生 Windows 不支持。
+
 ## [1.18.10] - 2026-12-03
 
 ### 变更
