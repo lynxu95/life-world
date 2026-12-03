@@ -51,7 +51,7 @@
 | 代码编辑 | `patch` 行级哈希编辑：只给 tag + 行号，不用抄原文；`edit` 兜底 |
 | Home Assistant | 默认关；看板填地址+令牌（存 `机密抽屉/钥匙串`），`ha` 工具查实体/调服务/让音箱说话 |
 | 多窗口时间线 | 每个窗口每轮追加一行（48 小时），交接班时注入别的窗口最近 10 条 + 「更早还有 N 条」；群聊不参与 |
-| OpenAI 网关 | 默认关；给 AnimaVN / 桌宠这类客户端一个 baseURL（`/v1`），人格与记忆仍以 life-world 为准。**AnimaVN 用 `life-world-vn`（每句行首 `<sprite:表情>`），桌宠用 `life-world-pet`**；接入步骤见 [网关接入指南](docs/gateway-clients.md) |
+| OpenAI 网关 | 默认关；给 AnimaVN / 桌宠这类客户端一个 baseURL（`/v1`），人格与记忆仍以 life-world 为准；SSE 为真流式（按 pi 的 text_delta 边生成边发）。**AnimaVN 用 `life-world-vn`（每句行首 `<sprite:表情>`），桌宠用 `life-world-pet`**；接入步骤见 [网关接入指南](docs/gateway-clients.md) |
 | 机密抽屉 | 切云端前收起前文、云端禁读，切回本地恢复；看板「扩展功能」页有总开关 |
 | 主动关怀 | 随机想起、安静时段、早晨天气 |
 | QQ 桥接 | 私聊 + 群聊；群聊优先在线模型；图片自动缩、文件不限大小；群会话闲置回收 |

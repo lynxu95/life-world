@@ -12,6 +12,8 @@ export const MSG = {
   agentStart: "agent_start",
   agentSettled: "agent_settled",
   messageEnd: "message_end",
+  /** 助手正文的流式增量（message_update + text_delta） */
+  messageUpdate: "message_update",
   response: "response",
   extensionUIRequest: "extension_ui_request",
   /** 上下文自动压缩：这一轮还没开跑，会话卡在整理历史里 */
@@ -24,6 +26,14 @@ export const isAgentSettled = (m) => m?.type === MSG.agentSettled
 export const isCompactionStart = (m) => m?.type === MSG.compactionStart
 export const isCompactionEnd = (m) => m?.type === MSG.compactionEnd
 export const isMessageEnd = (m) => m?.type === MSG.messageEnd
+export const isMessageUpdate = (m) => m?.type === MSG.messageUpdate
+/** 只要正文增量；thinking/toolcall 的 delta 不返回 */
+export const textDeltaOf = (m) => {
+  if (!isMessageUpdate(m)) return ""
+  const ev = m.assistantMessageEvent
+  if (!ev || ev.type !== "text_delta") return ""
+  return typeof ev.delta === "string" ? ev.delta : ""
+}
 export const isResponse = (m) => m?.type === MSG.response
 export const isExtensionUIRequest = (m) => m?.type === MSG.extensionUIRequest
 

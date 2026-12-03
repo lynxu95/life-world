@@ -20,7 +20,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { homedir } from "node:os"
 import { spawn } from "node:child_process"
-import { isMessageEnd, isAgentSettled, isAssistant, isToolUse, isError, errorMessage, isExtensionUIRequest, isResponse, responseOk, responseError, settledAborted, textOf, usageOf, reqPrompt, reqAbort, reqAbortBash, reqExtensionUIResponse } from "./rpc-adapter.mjs"
+import { isMessageEnd, isMessageUpdate, textDeltaOf, isAgentSettled, isAssistant, isToolUse, isError, errorMessage, isExtensionUIRequest, isResponse, responseOk, responseError, settledAborted, textOf, usageOf, reqPrompt, reqAbort, reqAbortBash, reqExtensionUIResponse } from "./rpc-adapter.mjs"
 
 const ROOT = process.env.LIFE_WORLD_ROOT || join(homedir(), ".local/share/life-world")
 const CONFIG_FILE = join(ROOT, "life-world.json")
@@ -183,6 +183,14 @@ function startChild() {
   })
 }
 
+/** 把正文增量交给当前请求的 SSE 回调；没有回调（非 stream）就静默 */
+function emitDelta(p, text) {
+  if (!p || !text) return
+  const fn = p.scope && p.scope.onDelta
+  if (typeof fn !== "function") return
+  try { fn(text) } catch { /* 客户端已断开 */ }
+}
+
 function handleRpc(msg) {
   if (isResponse(msg)) {
     // 只处理自己这条 prompt 的失败响应，别误伤别的请求
@@ -196,6 +204,14 @@ function handleRpc(msg) {
     return
   }
   if (!pending || pending.gen !== gen) return
+  if (isMessageUpdate(msg)) {
+    const d = textDeltaOf(msg)
+    if (d) {
+      pending.msgSent += d
+      emitDelta(pending, d)
+    }
+    return
+  }
   if (isMessageEnd(msg) && isAssistant(msg)) {
     if (isError(msg)) { pending.error = errorMessage(msg) || "模型报错"; return }
     // 工具轮也会收尾，用量按轮累加，别只算最后一段
@@ -206,9 +222,22 @@ function handleRpc(msg) {
         if (Number.isFinite(n)) pending.usage[k] = (pending.usage[k] || 0) + n
       }
     }
+    const sent = pending.msgSent || ""
+    pending.msgSent = ""
+    // 工具轮的口头前奏已经实时发过了（和 QQ 的 ack 一样）；这里只补最终正文
     if (isToolUse(msg)) return
     const text = textOf(msg)
-    if (text) pending.texts.push(text)
+    if (!text) return
+    if (sent && text.startsWith(sent)) {
+      const rest = text.slice(sent.length)
+      if (rest) emitDelta(pending, rest)
+    } else if (!sent) {
+      emitDelta(pending, text)
+    } else if (!text.includes(sent)) {
+      // 增量流和最终文本对不上：补发最终文本，宁多勿丢
+      emitDelta(pending, text)
+    }
+    pending.texts.push(text)
     return
   }
   if (isAgentSettled(msg)) {
@@ -260,7 +289,7 @@ function ask(text, scope, images = []) {
     return new Promise((resolve, reject) => {
       for (const c of [child]) if (!c || c.stdin.destroyed) return reject(new Error("会话没起来"))
       const id = `p-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-      const p = { id, gen, scope, texts: [], usage: {}, error: "", resolve, reject, timer: null, timedOut: false }
+      const p = { id, gen, scope, texts: [], msgSent: "", usage: {}, error: "", resolve, reject, timer: null, timedOut: false }
       pending = p
       if (TIMEOUT_ON) {
         p.timer = setTimeout(() => {
@@ -312,7 +341,6 @@ const cors = (req) => {
 }
 const err = (res, code, message, type = "invalid_request_error") =>
   json(res, code, { error: { message, type, param: null, code: null } })
-const STREAM_GRACE_MS = 3000
 /** 模型失败归类：超时 504，其余算上游 502 */
 function errInfo(e) {
   const msg = String(e?.message || e)
@@ -456,33 +484,32 @@ const server = http.createServer(async (req, res) => {
   const id = `chatcmpl-${Date.now().toString(36)}`
   const stream = payload.stream === true
   let send = null
+  let streamOpen = false
+  let emitted = false
+  const queuedDeltas = []
+  // 真流式：pi 的 text_delta 一到就直接写 SSE；流还没开（3 秒 grace 内）先排队
+  const pushDelta = (text) => {
+    if (!text) return
+    emitted = true
+    if (!streamOpen) { queuedDeltas.push(text); return }
+    send({ id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: modelId, choices: [{ index: 0, delta: { content: text }, finish_reason: null }] })
+  }
   // 客户端中途断开：只停自己这一轮（排队中的请求别误伤）
-  const scope = {}
+  const scope = stream ? { onDelta: pushDelta } : {}
   res.on("close", () => { if (!res.writableEnded && pending && pending.scope === scope) { try { child?.stdin.write(JSON.stringify(reqAbort()) + "\n") } catch { /* ignore */ } } })
   const started = ask(prompt, scope, user.images)
-  let early = null
   if (stream) {
-    // 先给模型 3 秒：快速失败就回真正的 HTTP 错误，别用 200 包个 error chunk（有些客户端会当空回复）
-    let graceTimer = null
-    early = await Promise.race([
-      started.then((r) => ({ ok: true, r }), (e) => ({ ok: false, e })),
-      new Promise((r) => { graceTimer = setTimeout(() => r(null), STREAM_GRACE_MS) }),
-    ])
-    if (early) clearTimeout(graceTimer)
-    if (early && !early.ok) {
-      const { msg, type, code } = errInfo(early.e)
-      log("ask failed before stream", msg.slice(0, 120))
-      return err(res, code, msg, type)
-    }
-    // 超过 3 秒还在生成：先回声 + 保活，生成完再分块吐内容
+    // 立刻开 SSE：真流式的首块不能被 grace 堵住；失败改成在流里发 error 事件（OpenAI 兼容客户端的常规做法）
     res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", Connection: "keep-alive", ...cors(req) })
     send = (obj) => { try { res.write(`data: ${JSON.stringify(obj)}\n\n`) } catch { /* client gone */ } }
+    streamOpen = true
     send({ id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: modelId, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] })
+    for (const q of queuedDeltas.splice(0)) pushDelta(q)
   }
   // 生成期间发 SSE 注释保活，别让客户端等太久先断
   const ping = stream ? setInterval(() => { try { res.write(": ping\n\n") } catch { /* ignore */ } }, 15000) : null
   let result = null
-  try { result = early && early.ok ? early.r : await started }
+  try { result = await started }
   catch (e) {
     if (ping) clearInterval(ping)
     const { msg, type, code } = errInfo(e)
@@ -495,11 +522,8 @@ const server = http.createServer(async (req, res) => {
   const reply = result?.text || "（她这次没说出话）"
   const usage = usagePayload(result?.usage)
   if (stream) {
-    const chars = Array.from(reply)
-    for (let i = 0; i < chars.length; i += 12) {
-      send({ id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: modelId, choices: [{ index: 0, delta: { content: chars.slice(i, i + 12).join("") }, finish_reason: null }] })
-      await new Promise((r) => setTimeout(r, 30))
-    }
+    // 正常情况下增量已经边到边发了；没有增量（老 pi / 空回复）才在这里补一次
+    if (!emitted && reply) pushDelta(reply)
     send({ id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: modelId, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })
     // 按 OpenAI 的约定：要了 stream_options.include_usage 才在最后补一条用量
     if (usage && payload.stream_options?.include_usage) {

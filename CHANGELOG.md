@@ -15,6 +15,13 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.14] - 2026-12-03
+
+### 变更
+
+- **lw-gateway 真流式**：`/v1/chat/completions` 的 `stream: true` 现在接 pi 的 `text_delta`，边生成边发 SSE，不再等整段回复结束再切块；流式请求立刻返回 200，模型失败改在流里发 `error` 事件。工具调用前的口头前奏会出现在流里（和 QQ 的 ack 一致），非流式仍只返回最终答复。
+- 这是 Windows 实时语音客户端（lw-voice-win）的前置改动。
+
 ## [1.18.13] - 2026-12-03
 
 ### 修复
