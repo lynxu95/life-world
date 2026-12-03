@@ -63,6 +63,7 @@
 | 控制队列 | `lwctl` / 看板命令追加队列、按 id 回执；并发/同毫秒不再丢命令 |
 | 超限自动换会话 | 上下文超限不切模型：QQ 自动新会话+重发，home/CLI 自动新会话 |
 | 技能库 | `own` / `downloaded` + `INDEX.md`；`skill_list/read/run/toggle` |
+| MCP | pi 的 MCP（`~/.pi/agent/mcp.json`）在 qq/群、home、子代理和 cli 终端可用，默认走 codemode/tool-search 懒加载；服务器写 `exposure: "direct"` 可直接声明（首轮多等约 10 秒）；api 网关不加载 |
 | Web 看板 | 会话/模型/AI 日程/用量/记忆星图/日记/日志/快照，一页看完 |
 | 运维 | `lwctl` 状态、切换、日志、重启、快照、用量；桥接守护、tmp 清理、日志轮转 |
 

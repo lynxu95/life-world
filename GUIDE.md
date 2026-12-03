@@ -45,6 +45,7 @@
 | 看它在忙什么 | `check_alarm` |
 | 写日记 / 记心情 | 每天回顾写 `diary/`、更新 `identity/心情.md` |
 | 技能 | `skills/own`（自制）/ `skills/downloaded`（下载）；`skill_list` / `skill_read` / `skill_run` / `skill_toggle` |
+| MCP | `~/.pi/agent/mcp.json` 配的 MCP 在 qq/群、home、子代理和 cli 终端可用（默认 codemode/tool-search 懒加载；`direct` 会多等约 10 秒）；api 网关不加载 |
 | 看板 | 会话 / 模型 / 日程 / 用量 / 记忆星图 / 日记 / 日志 / 快照 |
 | QQ | 私聊 / 群聊、语音 / 图片 / 文件；`reach_out` 主动找人 |
 | 看视频 / 听音频 / 看图 | `perceive`；主模型自己能看的图片直接用 `read` |

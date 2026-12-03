@@ -15,6 +15,14 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.10] - 2026-12-03
+
+### 变更
+
+- **恢复非网关会话的 MCP**：qq/群、home、子代理启动 pi 时显式加 `-e builtin:mcp -e builtin:codemode -e builtin:tool-search`。之前 `--no-extensions` 会把 pi 的内置 MCP 扩展一起关掉，`~/.pi/agent/mcp.json` 配了也不生效；默认 `exposure=codemode` 还需要 codemode/tool-search 这两个工具才能调到 MCP 工具（只加 mcp 会提示「only reachable from codemode or tool_search」）。
+- **api 网关保持不变**：仍不加载 MCP，工具白名单不变。
+- cli 终端本来就没有带 `--no-extensions`，不受影响。
+
 ## [1.18.9] - 2026-12-02
 
 ### 变更

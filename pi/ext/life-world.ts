@@ -1936,7 +1936,7 @@ function delegate(task: string, model?: string): Promise<string> {
       }
     }
     const system = "你是一个被主 agent 调用的子代理。只完成给定的任务，输出可直接使用的结果；不要闲聊，不要调用 reach_out，不要开新的子代理。"
-    const args = ["-p", "--model", m, "--no-session", "--no-skills", "--no-extensions", "--no-context-files", "--system-prompt", system, task]
+    const args = ["-p", "--model", m, "--no-session", "--no-skills", "--no-extensions", "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search", "--no-context-files", "--system-prompt", system, task]
     // detached 起独立进程组：超时/退出时连 pi 拉起的工具孙进程一起收，别留孤儿
     const child = spawn(process.env.PI_BIN || "pi", args, { env: { ...process.env, LIFE_WORLD_DEPTH: String(DEPTH + 1), LIFE_WORLD_ROLE: "subagent" }, stdio: ["ignore", "pipe", "pipe"], detached: true })
     let out = "", err = ""

@@ -52,7 +52,9 @@ function log(...args) {
   if (process.stdout.isTTY) console.log(line)
 }
 
-const args = ["--mode", "rpc", "--model", MODEL, "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-extensions", "-e", EXT, "--session-dir", SESSION_DIR, "--name", "home"]
+// builtin:mcp 必须显式加回来：--no-extensions 会连 pi 内置扩展一起关掉；
+// 默认 exposure=codemode，还要带上 codemode/tool-search 才够得着 MCP 工具
+const args = ["--mode", "rpc", "--model", MODEL, "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-extensions", "-e", EXT, "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search", "--session-dir", SESSION_DIR, "--name", "home"]
 let child = null
 let buf = ""
 let stopping = false
