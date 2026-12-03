@@ -12,6 +12,7 @@ export const MSG = {
   agentStart: "agent_start",
   agentSettled: "agent_settled",
   messageEnd: "message_end",
+  messageStart: "message_start",
   /** 助手正文的流式增量（message_update + text_delta） */
   messageUpdate: "message_update",
   response: "response",
@@ -26,6 +27,7 @@ export const isAgentSettled = (m) => m?.type === MSG.agentSettled
 export const isCompactionStart = (m) => m?.type === MSG.compactionStart
 export const isCompactionEnd = (m) => m?.type === MSG.compactionEnd
 export const isMessageEnd = (m) => m?.type === MSG.messageEnd
+export const isMessageStart = (m) => m?.type === MSG.messageStart
 export const isMessageUpdate = (m) => m?.type === MSG.messageUpdate
 /** 只要正文增量；thinking/toolcall 的 delta 不返回 */
 export const textDeltaOf = (m) => {

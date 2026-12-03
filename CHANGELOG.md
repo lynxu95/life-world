@@ -15,6 +15,13 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.15] - 2026-12-03
+
+### 修复
+
+- lw-gateway 流式审查修复：按 `contentIndex` 逐块对账，首尾空白/多 text 块不再把整段回复重发；`error` 或新的 `message_start` 会重置增量，且网关会话关闭 pi 自动重试，避免「失败半截 + 重试正文」拼接；客户端断开后不再往死连接写；最终正文为空时保留兜底。
+- 新增 `pi/tests/gateway-stream.test.mjs`：自起网关 + 假 pi，覆盖增量、无增量回退、首尾空白、多 text 块、重试、tool-use 共 12 个场景。
+
 ## [1.18.14] - 2026-12-03
 
 ### 变更

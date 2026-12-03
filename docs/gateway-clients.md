@@ -113,7 +113,7 @@ curl http://127.0.0.1:8100/v1/chat/completions \
 - **客户端历史全部丢弃**：只认最后一条 `user`，人格和记忆以 life-world 为准；客户端的 system prompt 不生效。
 - **单并发**：所有客户端共用一个会话排队跑（本地模型更明显），忙时会等。
 - **图片**：`image_url` 的 data URL，png/jpeg/webp/gif，单张 ≤8MB、最多 4 张；模型本身得支持看图。
-- **流式**：真流式 SSE——pi 的 `text_delta` 一到就转发，不再等整段生成完；HTTP 200 后如果模型失败，会在流里发 `error` 事件。工具调用前的口头前奏也会出现在流里，非流式请求仍只返回最终答复。要用量就在请求里加 `stream_options.include_usage`。
+- **流式**：真流式 SSE——pi 的 `text_delta` 一到就转发，不再等整段生成完；HTTP 200 后如果模型失败（含排队满、会话没起来），会在流里发 `error` 事件，且**不发 `[DONE]`**，客户端据此判断失败。工具调用前的口头前奏也会出现在流里，非流式请求仍只返回最终答复。要用量就在请求里加 `stream_options.include_usage`。
 - **鉴权**：`Authorization: Bearer <token>`；Host 头在回环绑定时会校验（防 DNS rebinding）。
 
 ---
