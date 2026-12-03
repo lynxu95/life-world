@@ -18,21 +18,13 @@ if errorlevel 1 (
 )
 
 set "HERE=%~dp0"
-rem %~dp0 always ends with a backslash; strip it before passing to wslpath
+rem %~dp0 ends with a backslash; strip it before passing to WSL
 set "HERE=%HERE:~0,-1%"
-set "WSLDIR="
-for /f "usebackq delims=" %%i in (`wsl.exe wslpath -a -u "%HERE%"`) do set "WSLDIR=%%i"
-if not defined WSLDIR (
-  echo [life-world] Cannot convert this folder to a WSL path.
-  echo Clone the repo on a Windows drive, for example C:\life-world, then run install.bat there.
-  pause
-  exit /b 3
-)
 
-echo [life-world] Repo: %WSLDIR%
+echo [life-world] Repo: %HERE%
 echo [life-world] Installing dependencies and life-world in WSL...
 echo [life-world] A sudo password prompt may appear.
-wsl.exe -- bash -lc "cd '%WSLDIR%' && bash pi/install-windows.sh"
+wsl.exe --cd "%HERE%" -- bash pi/install-windows.sh
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (
   echo.

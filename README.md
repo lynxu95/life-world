@@ -124,7 +124,7 @@ bash ~/.local/share/life-world/bin/start-macos.sh
    wsl --install -d Ubuntu
    ```
 2. 把仓库 clone 到 **Windows 盘**（例如 `C:\life-world`，WSL 里是 `/mnt/c/life-world`）。
-3. 双击 clone 根目录的 **`install.bat`**：检测 WSL → 在 WSL 里装 git/tmux/pi → 执行 `./pi/install.sh --global`。中途可能提示输入 sudo 密码。
+3. 双击 clone 根目录的 **`install.bat`**：检测 WSL → 在 WSL 里装 git/tmux → 用 npm + npmmirror 装 Node/pi（国内网络也可用，全程非交互）→ 执行 `./pi/install.sh --global`。缺 git/tmux 时可能提示输入 sudo 密码。
 4. 在 WSL 里配模型（见下）。
 5. 双击 **`start-life-world.bat`** 启动（自动打开看板），**`stop-life-world.bat`** 停止。
 

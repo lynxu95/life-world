@@ -15,6 +15,14 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.13] - 2026-12-03
+
+### 修复
+
+- **Windows `install.bat` 改用 `wsl --cd`**：不再把中文路径拼进 `bash -c`（会被 cmd 二次转码成乱码），直接把 Windows 目录交给 WSL 转换；已在单位机 `C:\迅雷下载` 实测。
+- **Windows 安装优先走 npm + npmmirror**：pi 官方安装器在无 TTY 时会卡在「要不要装 Node」的交互提问；现在直接用国内 Node 镜像装 Node 22.19，再 `npm install -g @earendil-works/pi-coding-agent`，全程非交互。
+- 安装/启动/停止三个 `.bat` 继续保持纯 ASCII + CRLF。
+
 ## [1.18.12] - 2026-12-03
 
 ### 修复
