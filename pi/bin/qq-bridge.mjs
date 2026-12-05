@@ -564,6 +564,13 @@ async function fetchAttachment(m, maxBytes, groupId = "") {
 }
 
 // ———————————————— pi RPC ————————————————
+/** get_state.model 兼容两种形状：字符串或 { provider, id } */
+function modelIdOfState(data) {
+  const model = data?.model
+  if (typeof model === "string") return model
+  return model?.provider && model?.id ? `${model.provider}/${model.id}` : ""
+}
+
 class PiSession {
   constructor({ channel = "qq", groupId = "", name = "qq-chat", sessionFile = "" }) {
     this.channel = channel
@@ -598,6 +605,9 @@ class PiSession {
     this.lastEventAt = 0
     /** prompt 串行队列 */
     this.promptChain = Promise.resolve()
+    /** 正在换会话时，promptRaw 等它完成再发，别把消息写进空 child */
+    this.switchPromise = null
+    this.switchResolve = null
     /** /stop 之后丢弃这一轮已经吐出来的半截话 */
     this.abortRequested = false
   }
@@ -605,7 +615,7 @@ class PiSession {
     return { ...process.env, TZ, LIFE_WORLD_ROOT: ROOT, LIFE_WORLD_ROLE: this.channel === "qq" ? "qq" : "group", LIFE_WORLD_CHANNEL: this.channel, LIFE_WORLD_GROUP_ID: this.groupId }
   }
   start() {
-    if (this.child) return
+    if (this.child || this.stopping) return
     const gen = ++this.gen
     // 换进程后旧的半行缓冲必须丢掉，否则会和新进程的第一行拼成坏 JSON
     this.buffer = ""
@@ -642,6 +652,9 @@ class PiSession {
     this.compacting = false
     this.compactStartedAt = 0
     this.texts = []
+    // 别让 get_state 等请求挂到 30s/1.5s 超时；子进程已经没了，立即失败
+    for (const p of this.pendingResponses?.values() || []) p.reject(new Error("pi exited"))
+    this.pendingResponses?.clear()
     for (const w of this.waiters.splice(0)) w.reject(new Error("pi exited"))
     // 卡在“等上一轮说完”的调用也要放行，否则私聊链会永远停在这里
     for (const r of this.idleWaiters.splice(0)) r()
@@ -748,20 +761,43 @@ class PiSession {
   /** 重新同步当前会话文件（扩展内部 newSession 后桥接不会收到通知） */
   syncSessionFile() {
     if (!this.child || this.closed) return
+    const gen = this.gen
     this.request("get_state").then((res) => {
-      const file = res?.data?.sessionFile
+      if (gen !== this.gen) return // 旧子进程的迟到回包，别污染新会话
+      const data = res?.data || {}
+      this.applyModelFromState(data)
+      const file = data.sessionFile
       if (!file || file === this.sessionFile) return
       this.sessionFile = file
       if (this.channel === "qq") { state.piSessionFile = file; saveState() }
       log("session file synced", String(file).slice(-48))
     }).catch(() => {})
   }
+  applyModelFromState(data) {
+    // 看板/switch_model 换过模型后，桥接自己的默认模型也要跟上；
+    // 否则 newSession()（换会话、/new、溢出重置）会用启动时的旧模型重开。
+    const id = modelIdOfState(data)
+    if (this.channel === "qq" && id && id !== this.model) {
+      log("session model synced", `${this.model} → ${id}`)
+      this.model = id
+    }
+  }
+  /** 切会话前主动问一次当前模型：空闲期间切了模型、还没产生 settle 时也能拿到新值 */
+  async refreshModel(timeoutMs = 1500) {
+    if (!this.child || this.closed) return
+    const gen = this.gen
+    try {
+      const res = await this.request("get_state", {}, timeoutMs)
+      if (gen !== this.gen) return
+      this.applyModelFromState(res?.data || {})
+    } catch { /* 超时就沿用当前值，别让 /new 卡住 */ }
+  }
 
-  request(type, extra = {}) {
+  request(type, extra = {}, timeoutMs = 30000) {
     if (!this.pendingResponses) this.pendingResponses = new Map()
     const id = `r-${++this.reqId}`
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pendingResponses.delete(id); reject(new Error(`${type} timeout`)) }, 30000)
+      const timer = setTimeout(() => { this.pendingResponses.delete(id); reject(new Error(`${type} timeout`)) }, timeoutMs)
       this.pendingResponses.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v) }, reject: (e) => { clearTimeout(timer); reject(e) } })
       this.write({ id, type, ...extra })
     })
@@ -809,6 +845,10 @@ class PiSession {
     this.lastUsed = Date.now()
     this.lastOverflow = false
     this.ackSent = false
+    // /new 换会话的 800ms 里进来的消息：等新子进程起来再发，别静默写进空 child
+    while (this.stopping && this.switchPromise) {
+      try { await this.switchPromise } catch { /* ignore */ }
+    }
     if (this.closed || !this.child) this.start()
     if (this.running) {
       await new Promise((resolve) => this.idleWaiters.push(resolve))
@@ -876,35 +916,53 @@ class PiSession {
     return texts
   }
   async newSession() {
+    // 已经在换会话：等它完成，别把前一个 switchPromise 覆盖掉导致两边都等不到。
+    // 用 while：连续多个 /new 时，后一个要等前一个真正完成再开自己的 switch。
+    while (this.stopping && this.switchPromise) {
+      try { await this.switchPromise } catch { /* ignore */ }
+    }
+    // 先置 stopping：refreshModel 等待期间子进程若退出，onExit 不会再排一次旧会话的 start()
     this.stopping = true
-    // 先换代：旧子进程杀掉后晚到的 exit/data 回调全部作废
-    this.gen++
-    const old = this.child
-    this.child = null
-    this.closed = true
-    try { old?.kill("SIGTERM") } catch { /* ignore */ }
-    for (const w of this.waiters.splice(0)) w.reject(new Error("session reset"))
-    for (const r of this.idleWaiters.splice(0)) r()
-    await sleep(800)
-    this.stopping = false
-    this.sessionFile = ""
-    // 换会话后这些轮次状态必须归零，否则上一轮的「已中断」会吞掉新会话的第一条回复
-    this.abortRequested = false
-    this.ackSent = false
-    this.lastOverflow = false
-    this.running = false
-    this.compacting = false
-    this.compactStartedAt = 0
-    this.currentTool = null
-    this.texts = []
-    delete state.piSessionFile
-    // 新会话从零开始：清掉旧的回合时间，否则下一轮又会被判成「空闲到期」
-    delete state.lastTurnAt
-    // 已经换过会话了：残留的换会话/溢出标记一并清掉，避免下一轮再白换一次
-    if (this.channel === "qq") { try { unlinkSync(ROTATE_MARKER) } catch { /* ignore */ } }
-    try { unlinkSync(this.overflowMarkerPath()) } catch { /* ignore */ }
-    saveState()
-    this.start()
+    this.switchPromise = new Promise((resolve) => { this.switchResolve = resolve })
+    try {
+      // 空闲期间被切过模型时没有 settle：先问一次，别用旧模型起新会话
+      if (this.channel === "qq") await this.refreshModel()
+      // 先换代：旧子进程杀掉后晚到的 exit/data 回调全部作废
+      this.gen++
+      const old = this.child
+      this.child = null
+      this.closed = true
+      try { old?.kill("SIGTERM") } catch { /* ignore */ }
+      for (const w of this.waiters.splice(0)) w.reject(new Error("session reset"))
+      for (const r of this.idleWaiters.splice(0)) r()
+      await sleep(800)
+      this.sessionFile = ""
+      // 换会话后这些轮次状态必须归零，否则上一轮的「已中断」会吞掉新会话的第一条回复
+      this.abortRequested = false
+      this.ackSent = false
+      this.lastOverflow = false
+      this.running = false
+      this.compacting = false
+      this.compactStartedAt = 0
+      this.currentTool = null
+      this.texts = []
+      delete state.piSessionFile
+      // 新会话从零开始：清掉旧的回合时间，否则下一轮又会被判成「空闲到期」
+      delete state.lastTurnAt
+      // 已经换过会话了：残留的换会话/溢出标记一并清掉，避免下一轮再白换一次
+      if (this.channel === "qq") { try { unlinkSync(ROTATE_MARKER) } catch { /* ignore */ } }
+      try { unlinkSync(this.overflowMarkerPath()) } catch { /* ignore */ }
+      saveState()
+    } finally {
+      this.stopping = false
+      // 这 800ms 里进来的消息会在 promptRaw 里等 switchPromise；先拉起新子进程再放行。
+      // start 失败也要 resolve，否则等待中的消息会永远挂着。
+      try { this.start() } catch (e) { log("newSession start failed", String(e)) }
+      const resolve = this.switchResolve
+      this.switchResolve = null
+      this.switchPromise = null
+      try { resolve?.() } catch { /* ignore */ }
+    }
   }
 }
 

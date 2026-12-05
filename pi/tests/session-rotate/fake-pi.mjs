@@ -13,8 +13,18 @@ let sessionFile = ""
 const si = argv.indexOf("--session")
 if (si >= 0) sessionFile = argv[si + 1] || ""
 if (!sessionFile) sessionFile = join(SESSION_DIR, `fake-${process.pid}-${Date.now()}.jsonl`)
+const mi = argv.indexOf("--model")
+const modelArg = mi >= 0 ? String(argv[mi + 1] || "") : ""
 writeFileSync(sessionFile, JSON.stringify({ type: "session", timestamp: new Date().toISOString() }) + "\n")
-appendFileSync(LOG, `${process.pid}\t${sessionFile}\n`)
+// 第三列给「切换模型后，newSession 是否用新模型」的测试用
+appendFileSync(LOG, `${process.pid}\t${sessionFile}\t${modelArg}\n`)
+
+function reportedModel() {
+  const raw = String(process.env.FAKE_REPORT_MODEL || "").trim()
+  if (!raw) return modelArg
+  const i = raw.indexOf("/")
+  return i > 0 ? { provider: raw.slice(0, i), id: raw.slice(i + 1) } : raw
+}
 
 let buf = ""
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n")
@@ -30,7 +40,7 @@ process.stdin.on("data", (d) => {
     let msg
     try { msg = JSON.parse(line) } catch { continue }
     if (msg.type === "get_state") {
-      out({ type: "response", id: msg.id, success: true, data: { sessionFile } })
+      out({ type: "response", id: msg.id, success: true, data: { sessionFile, model: reportedModel() } })
     } else if (msg.type === "prompt") {
       const text = String(msg.message || "")
       out({ type: "agent_start" })

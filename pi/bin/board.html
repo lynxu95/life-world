@@ -1875,17 +1875,22 @@ $("m-save").onclick = async () => {
   const b = $("m-save")
   if (!mLoaded) { $("m-hint").textContent = "模型列表还没加载好，稍后再保存"; return }
   b.disabled = true; b.textContent = "保存中…"
+  let hint = ""
   try {
     const body = { local: $("m-local").value.trim(), cloud: $("m-cloud").value.trim(), subagent: $("m-subagent").value.trim(), multimodal: $("m-vision").value.trim() }
     // 只有用户真的动过思考档位才提交，避免改模型时顺手清掉 AI 的按会话偏好
     if (thinkingTouched) body.thinking = $("m-thinking").value
     const r = await getJson("/api/models", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-    $("m-hint").textContent = r.ok ? (r.commandQueued === false ? "已保存，但思考档位下发失败；下次换模型/会话生效" : "已保存") : "保存失败"
+    hint = r.ok
+      ? [r.msg || "已保存", r.commandQueued === false ? "思考档位下发失败；下次换模型/会话生效" : ""].filter(Boolean).join("；")
+      : "保存失败"
+    $("m-hint").textContent = hint
     mTouched = false
     thinkingTouched = false
-  } catch (e) { $("m-hint").textContent = "保存失败：" + e.message }
+  } catch (e) { hint = "保存失败：" + e.message; $("m-hint").textContent = hint }
   b.disabled = false; b.textContent = "保存"
-  setTimeout(() => { $("m-hint").textContent = "" }, 3000)
+  // 重启类提示多留一会儿，别 3 秒就消失
+  setTimeout(() => { $("m-hint").textContent = "" }, /重启/.test(hint) ? 10000 : 3000)
   loadOverview()
 }
 

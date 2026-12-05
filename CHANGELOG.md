@@ -15,6 +15,16 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.17] - 2026-12-05
+
+### 修复
+
+- **常驻进程总是回到 ninfer**：`lwctl` 启动常驻时把 `LIFE_WORLD_MODEL` 环境变量放在 `models.local` 前面，shell 里残留的 `LIFE_WORLD_MODEL=ninfer/qwen3.8-27b` 会一直覆盖看板里改过的本地模型；变量又被写进 tmux 启动命令，重启/换会话都带着它。现在 `lwctl` 优先认 `life-world.json` 的 `models.local/cloud`，只有 `models.local` 没配时才回退环境变量；有配置时会打印「已忽略」。
+- **桥接换模型后新会话退回旧模型**：QQ 桥接启动时把 `this.model` 定死，看板/`switch_model` 只改当前子进程；`newSession()`（空闲换会话、`/new`、溢出重置）会用旧模型重开。现在 `agent_settled` 同步 `get_state.model`，`newSession()` 前再主动问一次（覆盖空闲切换后立刻 `/new` 的情况）；home-rpc 同样在 settle / 轮换前同步，重启子进程不再用旧 `--model`。
+- `/new` 的 800ms 换会话窗口里进来的消息会等新子进程起来再发，不再被静默写进空 child、把私聊链卡死；连续多个 `/new` 会串行等待，不覆盖 `switchPromise`；换会话期间子进程退出也会让 pending 请求立即失败。
+- 看板保存 `models.local/cloud` 后提示「常驻会话重启后使用新模型」，避免以为立即生效。
+- 新增 `pi/tests/lwctl-model.test.mjs`（环境变量不覆盖配置）和 `session-rotate.test.mjs` 的模型同步 / 空闲 `/new` / `/new` 期间来信用例（切换后 `newSession` 不退回旧模型，换会话窗口不丢消息）。
+
 ## [1.18.16] - 2026-12-03
 
 ### 修复

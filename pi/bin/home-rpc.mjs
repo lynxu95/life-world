@@ -24,7 +24,7 @@ const LOG = join(ROOT, "home-rpc.log")
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PI = process.env.PI_BIN || "pi"
 const EXT = process.env.LIFE_WORLD_EXT || join(HERE, "../ext/life-world.ts")
-const MODEL = process.env.LIFE_WORLD_MODEL || "deepseek-flash"
+let model = process.env.LIFE_WORLD_MODEL || "deepseek-flash"
 const TZ = process.env.TZ || "Asia/Shanghai"
 const SESSION_DIR = join(ROOT, "pi-sessions")
 mkdirSync(SESSION_DIR, { recursive: true })
@@ -73,8 +73,11 @@ function log(...args) {
 }
 
 // builtin:mcp 必须显式加回来：--no-extensions 会连 pi 内置扩展一起关掉；
-// 默认 exposure=codemode，还要带上 codemode/tool-search 才够得着 MCP 工具
-const args = ["--mode", "rpc", "--model", MODEL, "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-extensions", "-e", EXT, "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search", "--session-dir", SESSION_DIR, "--name", "home"]
+// 默认 exposure=codemode，还要带上 codemode/tool-search 才够得着 MCP 工具。
+// 每次拉起子进程都重新拼 args：看板/switch_model 切过模型后，重启不能用旧 --model。
+function piArgs() {
+  return ["--mode", "rpc", "--model", model, "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-extensions", "-e", EXT, "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search", "--session-dir", SESSION_DIR, "--name", "home"]
+}
 let child = null
 let buf = ""
 let stopping = false
@@ -86,13 +89,46 @@ let busy = false
 let lastSettledAt = 0
 /** 防止刚换完又立刻触发第二次 */
 let lastRotateAt = 0
+let reqId = 0
+const pending = new Map()
+
+function modelIdOfState(data) {
+  const m = data?.model
+  if (typeof m === "string") return m
+  return m?.provider && m?.id ? `${m.provider}/${m.id}` : ""
+}
+/** 向 home 子进程要一次状态；只用于同步模型，超时就放弃 */
+function requestChild(c, type, extra = {}, timeoutMs = 1500) {
+  return new Promise((resolve, reject) => {
+    if (!c || c !== child || c.exitCode !== null || c.signalCode !== null) return reject(new Error("no child"))
+    const id = `h-${++reqId}`
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${type} timeout`)) }, timeoutMs)
+    pending.set(id, {
+      resolve: (v) => { clearTimeout(timer); resolve(v) },
+      reject: (e) => { clearTimeout(timer); reject(e) },
+    })
+    try { c.stdin.write(JSON.stringify({ id, type, ...extra }) + "\n") } catch (e) { clearTimeout(timer); pending.delete(id); reject(e) }
+  })
+}
+/** 空闲/轮换前同步：看板或 switch_model 切过模型后，重启子进程要用新模型 */
+async function syncModel(c) {
+  try {
+    const res = await requestChild(c, "get_state")
+    if (c !== child) return
+    const id = modelIdOfState(res?.data || {})
+    if (id && id !== model) {
+      log("home model synced", `${model} → ${id}`)
+      model = id
+    }
+  } catch { /* 超时就沿用旧值 */ }
+}
 
 /** 拉起 home 子进程；异常退出后自动重启（指数退避，稳定跑满 1 分钟就重置） */
 function startChild() {
   if (stopping) return
   buf = ""
   try { mkdirSync(WORLD, { recursive: true }) } catch { /* ignore */ }
-  const c = spawn(PI, args, {
+  const c = spawn(PI, piArgs(), {
     cwd: WORLD,
     env: { ...process.env, TZ, LIFE_WORLD_ROOT: ROOT, LIFE_WORLD_ROLE: "home", LIFE_WORLD_CHANNEL: "cli" },
     stdio: ["pipe", "pipe", "pipe"],
@@ -110,6 +146,13 @@ function startChild() {
       if (!line.trim()) continue
       let msg
       try { msg = JSON.parse(line) } catch { continue }
+      if (msg.type === "response" && msg.id && pending.has(msg.id)) {
+        const p = pending.get(msg.id)
+        pending.delete(msg.id)
+        if (msg.success === false) p.reject(new Error(String(msg.error || "command failed")))
+        else p.resolve(msg)
+        continue
+      }
       if (isAgentStart(msg)) {
         busy = true
         continue
@@ -121,6 +164,7 @@ function startChild() {
         busy = false
         lastSettledAt = Date.now()
         log("agent settled")
+        void syncModel(c)
       } else if (isExtensionUIRequest(msg)) {
         // 无头会话没人能点面板：立即回 cancelled，避免整轮 agent 卡死
         try { c.stdin.write(JSON.stringify(reqExtensionUIResponse(msg.id)) + "\n") } catch { /* ignore */ }
@@ -135,6 +179,8 @@ function startChild() {
     child = null
     busy = false
     lastSettledAt = 0
+    for (const p of pending.values()) p.reject(new Error("child exited"))
+    pending.clear()
     if (stopping) return
     const wait = backoffMs
     backoffMs = Math.min(60_000, backoffMs * 2)
@@ -146,6 +192,8 @@ function startChild() {
     child = null
     busy = false
     lastSettledAt = 0
+    for (const p of pending.values()) p.reject(new Error("child exited"))
+    pending.clear()
     log("home rpc exit", code, signal)
     if (stopping) { process.exit(code || 0); return }
     if (Date.now() - startedAt > 60_000) backoffMs = 2000
@@ -163,7 +211,7 @@ startChild()
  * 换会话：扩展只落标记（事件上下文不能换会话），真正切换在这里做。
  * 空闲到期也主动换——重启子进程就是新会话，下一次唤醒不会再用长上下文。
  */
-function maybeRotateHome() {
+async function maybeRotateHome() {
   if (stopping || !child || busy) return
   let marker = null
   try {
@@ -180,6 +228,14 @@ function maybeRotateHome() {
   if (lastRotateAt && Date.now() - lastRotateAt < 5000) return
   lastRotateAt = Date.now()
   const detail = marker?.detail || (idleDue ? `${Math.round((Date.now() - lastSettledAt) / 60000)}m` : "")
+  // 空闲期间可能被看板/switch_model 切过模型：重启前先同步，别用旧 --model 重开
+  await syncModel(child)
+  // syncModel 最长等 1.5 秒，这期间可能刚好起了一轮：重新确认再杀
+  if (stopping || !child || busy) {
+    lastRotateAt = 0
+    log("session rotate deferred · busy")
+    return
+  }
   log("session rotate ·", marker?.reason || "idle", detail)
   // 删不掉就先不换，避免标记残留导致 5 秒后又重启一次
   try { if (marker) unlinkSync(ROTATE_MARKER) } catch (e) { log("rotate marker unlink failed", String(e)); return }
@@ -187,7 +243,7 @@ function maybeRotateHome() {
   // 子进程退出后由 exit 钩子自动拉起；home 每次启动都是 --name home，新进程就是新会话
   try { child.kill("SIGTERM") } catch { /* ignore */ }
 }
-setInterval(maybeRotateHome, 5000).unref?.()
+setInterval(() => { void maybeRotateHome() }, 5000).unref?.()
 
 function shutdown(code = 0) {
   stopping = true

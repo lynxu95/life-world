@@ -933,6 +933,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return json(res, 400, { ok: false, msg: "配置不是对象，拒绝写入" })
       cfg.models = cfg.models || {}
+      const oldLocal = String(cfg.models.local || "")
+      const oldCloud = String(cfg.models.cloud || "")
       if (typeof data.local === "string") cfg.models.local = data.local.trim()
       if (typeof data.cloud === "string") cfg.models.cloud = data.cloud.trim()
       if (typeof data.subagent === "string") {
@@ -958,7 +960,16 @@ const server = http.createServer(async (req, res) => {
       if (thinking) {
         try { appendCommand(ROOT, { target: "all", action: "thinking", level: thinking, reason: "看板手动" }) } catch { commandQueued = false }
       }
-      return json(res, 200, { ok: true, commandQueued, models: { local: cfg.models.local, cloud: cfg.models.cloud, thinking: cfg.models.thinking || {} }, subagent: cfg.subagent || {}, multimodal: cfg.multimodal || {} })
+      const modelChanged = oldLocal !== String(cfg.models.local || "") || oldCloud !== String(cfg.models.cloud || "")
+      return json(res, 200, {
+        ok: true,
+        commandQueued,
+        // 改了本地/在线模型后，常驻会话仍握着旧模型；明确提示要重启，别让旧配置继续跑
+        msg: modelChanged ? "已保存；常驻会话重启后使用新模型" : "已保存",
+        models: { local: cfg.models.local, cloud: cfg.models.cloud, thinking: cfg.models.thinking || {} },
+        subagent: cfg.subagent || {},
+        multimodal: cfg.multimodal || {},
+      })
     }
     // 会话级自动切换：勾/取勾某个 roleKey（默认名单 qq / home）
     if (req.method === "POST" && url.pathname === "/api/auto-failover") {

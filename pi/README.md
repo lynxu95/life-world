@@ -338,7 +338,7 @@ pi -p --model deepseek-flash --no-skills --no-prompt-templates \
   -e pi/ext/life-world.ts "调用 check_alarm"
 ```
 
-`PI_BIN` / `LIFE_WORLD_EXT` / `LIFE_WORLD_PROMPT` / `LIFE_WORLD_MODEL` 都可用环境变量覆盖；默认从 `bin/` 相对定位扩展与提示词。
+`PI_BIN` / `LIFE_WORLD_EXT` / `LIFE_WORLD_PROMPT` 可用环境变量覆盖；默认从 `bin/` 相对定位扩展与提示词。`LIFE_WORLD_MODEL` 由 `lwctl` 按 `life-world.json` 的 `models.local/cloud` 写入；`models.local` 已配置时，常驻启动**不再**读取 shell 里残留的值。
 
 > tmux 新窗口不读 `.zshrc`：`pi` 若在 `~/.local/bin`，启动命令里补 `PATH=$HOME/.local/bin:$PATH`，或显式设 `PI_BIN=$HOME/.local/bin/pi`。
 

@@ -308,7 +308,12 @@ const DEFAULT_CLOUD = "deepseek/deepseek-flash"
 function cmdRestart(target) {
   const c = models()
   const cloud = String(c.cloud || DEFAULT_CLOUD)
-  const baseModel = process.env.LIFE_WORLD_MODEL || c.local || ""
+  // 常驻模型只认 life-world.json：以前优先读 LIFE_WORLD_MODEL，结果某个 shell 里
+  // 残留的 export 会一直覆盖看板里改过的 models.local，重启/换会话又跑回旧模型。
+  const envModel = String(process.env.LIFE_WORLD_MODEL || "").trim()
+  // 只在 models.local 没配时才退回环境变量，避免旧 shell 的 export 盖过看板配置
+  if (envModel && c.local) console.log(`注意：忽略环境变量 LIFE_WORLD_MODEL=${envModel}；常驻模型以 life-world.json 为准。`)
+  const baseModel = c.local || envModel || ""
   let model = baseModel
   // 两个锁只对「生效会话」名单里的会话生效（名单缺省 = qq/home）
   const roles = Array.isArray(c.autoFailoverRoles) ? c.autoFailoverRoles.map((x) => String(x).trim()).filter(Boolean) : ["qq", "home"]
@@ -319,8 +324,8 @@ function cmdRestart(target) {
     if ((roleManaged("home") || roleManaged("qq")) && existsSync(join(ROOT, "local-lock.json"))) {
       let locked = true
       try { locked = JSON.parse(readFileSync(join(ROOT, "local-lock.json"), "utf8")).enabled !== false } catch { /* 坏文件按开着 */ }
-      if (locked) model = cloud  // 锁定期间一律在线，连 shell 里导出的本地模型也不认
-      else model = process.env.LIFE_WORLD_MODEL || c.local || ""
+      if (locked) model = cloud  // 锁定期间一律在线
+      else model = baseModel
     }
   } catch { /* 读不了就照旧 */ }
   // 本地锁定：重启后直接落在本地；同样按 fail-closed 读，保护优先

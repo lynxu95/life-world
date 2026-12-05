@@ -106,14 +106,33 @@ function makeRoot({ idle = 30, refreshQq = true } = {}) {
   return { root, oldFile }
 }
 
-async function runBridgeCase({ idle = 30, refreshQq = true, lastTurnAgoMs = 60_000, marker = null, legacy = false }) {
+async function runBridgeCase({ idle = 30, refreshQq = true, lastTurnAgoMs = 60_000, marker = null, legacy = false, startModel = "old/model", reportModel = "", twoTurns = false, newOnly = false, newThenMessage = false, threeNew = false }) {
   const { root, oldFile } = makeRoot({ idle, refreshQq })
   const cfg = JSON.parse(readFileSync(join(root, "life-world.json"), "utf8"))
   const fakeLog = join(root, "fake.log")
   let bridge = null
   const { server, port } = await wsServer((sendPrivate) => {
     // 连接建立后稍等再发，给桥接启动 pi 的时间
-    setTimeout(() => sendPrivate("hi"), 400)
+    setTimeout(() => sendPrivate(newOnly || newThenMessage || threeNew ? "/new" : "hi"), 400)
+    if (newThenMessage) {
+      // /new 的 800ms 窗口里进来一条，之后再来一条：两条都必须被回复
+      setTimeout(() => sendPrivate("second"), 500)
+      setTimeout(() => sendPrivate("third"), 1800)
+    }
+    if (threeNew) {
+      // 三个重叠的 /new 中间夹一条消息：不能覆盖 switchPromise 把消息挂死
+      setTimeout(() => sendPrivate("/new"), 500)
+      setTimeout(() => sendPrivate("hello"), 600)
+      setTimeout(() => sendPrivate("/new"), 700)
+      setTimeout(() => sendPrivate("later"), 3000)
+    }
+    if (twoTurns) {
+      // 第一轮 settle 后桥接会同步 get_state.model；再写标记、发第二条，验证新会话用新模型
+      setTimeout(() => {
+        writeFileSync(join(root, "session-rotate-qq.json"), JSON.stringify({ at: Date.now(), roleKey: "qq", reason: "budget", detail: "test" }))
+        sendPrivate("second")
+      }, 1800)
+    }
   })
   cfg.bridge.wsUrl = `ws://127.0.0.1:${port}`
   writeFileSync(join(root, "life-world.json"), JSON.stringify(cfg))
@@ -123,10 +142,16 @@ async function runBridgeCase({ idle = 30, refreshQq = true, lastTurnAgoMs = 60_0
   if (legacy) writeFileSync(oldFile, JSON.stringify({ type: "session" }) + "\n" + "x".repeat(2 * 1024 * 1024 + 1024))
   if (marker) writeFileSync(join(root, "session-rotate-qq.json"), JSON.stringify(marker))
   bridge = spawn(process.execPath, [BRIDGE], {
-    env: { ...process.env, LIFE_WORLD_ROOT: root, PI_BIN: FAKE, FAKE_PI_LOG: fakeLog },
+    env: { ...process.env, LIFE_WORLD_ROOT: root, PI_BIN: FAKE, FAKE_PI_LOG: fakeLog, LIFE_WORLD_MODEL: startModel, FAKE_REPORT_MODEL: reportModel },
     stdio: ["ignore", "ignore", "pipe"],
   })
-  const done = await waitFor(() => read(join(root, "qq-bridge.log")).includes("sent private ok:"), 6000)
+  const done = await waitFor(() => {
+    const log = read(join(root, "qq-bridge.log"))
+    if (newOnly) return read(fakeLog).trim().split("\n").filter(Boolean).length >= 2
+    const n = (log.match(/sent private ok:/g) || []).length
+    if (threeNew) return n >= 1 && log.includes("private in later")
+    return n >= (twoTurns || newThenMessage ? 2 : 1)
+  }, threeNew ? 14000 : 8000)
   await sleep(300)
   try { bridge.kill("SIGTERM") } catch { /* ignore */ }
   try { server.close() } catch { /* ignore */ }
@@ -153,6 +178,36 @@ async function runBridgeCase({ idle = 30, refreshQq = true, lastTurnAgoMs = 60_0
   good("标记换会话：第二个才是新会话", r.starts.length >= 2 && r.starts[1][1] !== r.oldFile, JSON.stringify(r.starts))
 }
 
+// 2.5) 看板切过模型后，换会话要用新模型，不能退回启动时的旧模型
+{
+  const r = await runBridgeCase({ twoTurns: true, startModel: "ninfer/qwen3.8-27b", reportModel: "basalt/qwen4-35b-a3b" })
+  good("模型同步：两轮都正常回复", r.done, r.log.split("\n").slice(-5).join(" | "))
+  good("模型同步：新会话用切过的模型", r.starts.length >= 2 && r.starts[1][2] === "basalt/qwen4-35b-a3b", JSON.stringify(r.starts))
+}
+
+// 2.6) 空闲期间切过模型、没产生 settle，直接 /new 也要用新模型
+{
+  const r = await runBridgeCase({ newOnly: true, startModel: "old/model", reportModel: "cloud/model" })
+  good("空闲 /new：起了新进程", r.done, r.log.split("\n").slice(-4).join(" | "))
+  good("空闲 /new：新进程用同步后的模型", r.starts.length >= 2 && r.starts[1][2] === "cloud/model", JSON.stringify(r.starts))
+}
+
+// 2.7) /new 的换会话窗口里进来消息：不能吞，也不能把私聊链卡死
+{
+  const r = await runBridgeCase({ newThenMessage: true, startModel: "old/model", reportModel: "cloud/model" })
+  const replies = (r.log.match(/sent private ok:/g) || []).length
+  good("/new 期间来信：两条都回复", r.done && replies >= 2, `replies=${replies} ${r.log.split("\n").slice(-6).join(" | ")}`)
+  good("/new 期间来信：新进程用新模型", r.starts.length >= 2 && r.starts[1][2] === "cloud/model", JSON.stringify(r.starts))
+}
+
+// 2.8) 三个重叠的 /new：switchPromise 不能被覆盖，事后消息不能挂死
+// （夹在中间的 hello 会被后续 /new 的 epoch++ 正常作废，不要求它回复）
+{
+  const r = await runBridgeCase({ threeNew: true, startModel: "old/model", reportModel: "cloud/model" })
+  const replies = (r.log.match(/sent private ok:/g) || []).length
+  good("三连 /new：事后消息仍能处理", r.done && replies >= 1 && r.log.includes("private in later"), `replies=${replies} ${r.log.split("\n").slice(-8).join(" | ")}`)
+}
+
 // 3) 关闭空闲刷新：即使旧状态很老，也不换
 {
   const r = await runBridgeCase({ idle: 0, lastTurnAgoMs: 24 * 3600_000 })
@@ -176,7 +231,7 @@ async function runBridgeCase({ idle = 30, refreshQq = true, lastTurnAgoMs = 60_0
   writeFileSync(join(root, "session-rotate-home.json"), JSON.stringify({ at: Date.now(), roleKey: "home", reason: "budget", detail: "test" }))
   const fakeLog = join(root, "fake.log")
   const child = spawn(process.execPath, [HOME], {
-    env: { ...process.env, LIFE_WORLD_ROOT: root, PI_BIN: FAKE, FAKE_PI_LOG: fakeLog, TEST_MS: "12000" },
+    env: { ...process.env, LIFE_WORLD_ROOT: root, PI_BIN: FAKE, FAKE_PI_LOG: fakeLog, TEST_MS: "12000", LIFE_WORLD_MODEL: "old/model", FAKE_REPORT_MODEL: "cloud/model" },
     stdio: ["ignore", "ignore", "pipe"],
   })
   const rotated = await waitFor(() => read(join(root, "home-rpc.log")).includes("session rotate"), 10000)
@@ -186,6 +241,8 @@ async function runBridgeCase({ idle = 30, refreshQq = true, lastTurnAgoMs = 60_0
   await sleep(300)
   good("home 标记：日志有 rotate", rotated, read(join(root, "home-rpc.log")).slice(-300))
   good("home 标记：换了新进程", restarted && starts.length >= 2, String(starts.length))
+  const rows = starts.map((l) => l.split("\t"))
+  good("home 标记：重启用同步后的模型", rows[1]?.[2] === "cloud/model", JSON.stringify(rows))
 }
 
 process.exit(failed ? 1 : 0)
