@@ -4761,11 +4761,17 @@ export default function (pi: ExtensionAPI) {
   const statusPayload = () => {
     // ctx 在 newSession / 进程收尾后可能失效，逐项安全读取
     let model = "", sessionId = "", sessionFile = ""
+    // 模型明确不支持 reasoning 时，别把 pi 的 off 显示成「手动关了思考」
+    // 和上面几项一样必须包 try：ctx 失效后 model 是 getter，直接读会抛
+    let thinkingSupported = true
     if (lastCtx) {
       try { model = modelIdOf(lastCtx) } catch { /* stale ctx */ }
       try { sessionId = lastCtx.sessionManager?.getSessionId?.() || "" } catch { /* stale ctx */ }
       try { sessionFile = lastCtx.sessionManager?.getSessionFile?.() || "" } catch { /* stale ctx */ }
+      try { thinkingSupported = (lastCtx as any).model?.reasoning !== false } catch { /* stale ctx */ }
     }
+    const rawThinking = String(getThinkingLevelSafe() || "").trim().toLowerCase()
+    const thinkingLevel = normalizeThinkingLevel(rawThinking) || rawThinking
     return {
       role: ROLE,
       roleKey,
@@ -4779,6 +4785,9 @@ export default function (pi: ExtensionAPI) {
       updated: new Date().toISOString(),
       // 看板「正在忙」：home / cli / 群会话没有桥接的 busy 文件，就从这里读
       busy: isAgentBusy() ? { since: agentBusyAt, tool: agentBusyTool } : null,
+      // 当前实际思考档位（本地/在线都记），看板会话卡片直接显示
+      thinking: thinkingSupported ? thinkingLevel : "",
+      thinkingSupported,
     }
   }
   // 只增不减的小状态文件：时间线游标（每个终端进程一个）、抽屉会话状态；按 mtime 清 7 天前

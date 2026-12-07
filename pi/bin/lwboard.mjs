@@ -263,6 +263,9 @@ function sessions() {
       return {
         roleKey: s.roleKey,
         model: s.model || "",
+        thinking: s.thinking || "",
+        // 旧 status 没有这个字段：undefined 不输出，让看板保持兼容
+        ...(typeof s.thinkingSupported === "boolean" ? { thinkingSupported: s.thinkingSupported } : {}),
         updated: s.updated || "",
         pid: s.pid,
         sessionId: s.sessionId || "",

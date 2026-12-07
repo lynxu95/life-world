@@ -238,6 +238,7 @@ input[type=checkbox]{accent-color:var(--accent)}
 .card .name{font-weight:650;font-family:var(--mono);font-size:12px}
 .card .age{color:var(--faint);font-size:11px;margin-left:auto}
 .model{font-family:var(--mono);font-size:11px;color:var(--accent);word-break:break-all;margin-top:3px}
+.model-thinking{color:var(--muted);font-family:var(--sans);font-weight:400}
 .busy-line{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--warn,#d9a441);margin-top:5px;
   min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .busy-dot{width:6px;height:6px;border-radius:50%;background:var(--warn,#d9a441);flex:none;
@@ -1396,6 +1397,11 @@ setInterval(() => {
   })
 }, 1000)
 
+function thinkingLabelOf(v) {
+  const key = String(v || "").trim().toLowerCase()
+  return ({ off: "关", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最高" })[key] || key
+}
+
 function renderSessions(list, models) {
   const el = $("sessions")
   if (!list.length) { el.innerHTML = '<div class="muted">没有活跃会话。先起 pi / QQ 桥接 / 家会话。</div>'; return }
@@ -1408,6 +1414,13 @@ function renderSessions(list, models) {
     const age = document.createElement("span"); age.className = "age"; age.textContent = ageText(s.updated)
     top.append(name, age)
     const model = document.createElement("div"); model.className = "model"; model.textContent = s.model || "（未就绪）"
+    if (s.thinking) {
+      const th = document.createElement("span"); th.className = "model-thinking"; th.textContent = ` · 思考：${thinkingLabelOf(s.thinking)}`
+      model.append(th)
+    } else if (s.thinkingSupported === false && s.model) {
+      const th = document.createElement("span"); th.className = "model-thinking"; th.textContent = " · 思考：不适用"
+      model.append(th)
+    }
     let busyEl = null
     if (s.busy) {
       busyEl = document.createElement("div"); busyEl.className = "busy-line"

@@ -15,6 +15,13 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.18] - 2026-12-07
+
+### 变更
+
+- 看板「会话」卡片在模型名后面显示当前实际思考档位（本地/在线都显示），数据来自扩展每 5 秒写入的状态；AI 用 `thinking` 调档、pi 自己切档、`/thinking` 后都会跟着更新；模型明确不支持 reasoning 时显示「思考：不适用」，不再误显示「关」。模型设置里的全局默认值不变，只作为新会话/新角色的兜底。
+- 新增 `pi/tests/board-thinking.test.mjs`：status 里的实际档位要透传到 `/api/overview`。
+
 ## [1.18.17] - 2026-12-05
 
 ### 修复
