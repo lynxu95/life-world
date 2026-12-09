@@ -3865,6 +3865,8 @@ function statsRequest(messages: any[]): void {
 let lastSwitch = { at: 0, from: "", to: "" }
 let failingOver = false
 let toolFailures = 0
+/** 工具失败建议的冷却：同一坏循环里别每 5 次就塞一条相同提示 */
+let lastToolFailureHintAt = 0
 const modelHealthCache = new Map<string, { at: number; up: boolean }>()
 const healthAuthLogged = new Set<string>()
 
@@ -4089,6 +4091,7 @@ async function switchTo(ctx: any, target: string, reason: string): Promise<strin
   lastSwitch = { at: Date.now(), from, to: target }
   modelHealthCache.delete(target)
   toolFailures = 0
+  lastToolFailureHintAt = 0
   applyThinkingFor(ctx)
   if (goingLocal && drawerEnabled()) closeDrawer(ctx)
   log(`model switch ${from} → ${target}${reason ? ` · ${reason}` : ""}`)
@@ -4357,7 +4360,7 @@ function autoFailoverOn(): boolean {
 /**
  * 会话级判定：总开关开着，且当前会话（ROLE）在 autoFailoverRoles 名单里。
  * 名单外的会话（默认 cli / api）只认手动切换——写代码时工具报错是常态，
- * 连着两次就换模型会把原版 TUI 搅得没法用。
+ * 连着几次就换模型会把原版 TUI 搅得没法用。
  * 群聊（group）在下面两条兜底里另有硬拦；子代理进程不加载本扩展，压根到不了这里。
  */
 let warnedBadRoles = false
@@ -5075,6 +5078,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("model_select", async (event: any, ctx: any) => {
     const o = config().models
     const id = `${event?.model?.provider}/${event?.model?.id}`
+    toolFailures = 0
+    lastToolFailureHintAt = 0
     cancelPendingThinkingPersist()
     thinkingSessionKey = ""
     applyThinkingFor(ctx)
@@ -5580,20 +5585,32 @@ export default function (pi: ExtensionAPI) {
     }
   })
 
-  // 工具连续失败两次（参数错 / 调用不了）→ 切到另一个模型看看情况
+  // 工具连续失败 5 次：本地模型偶尔报错是正常的，不自动切；
+  // 只往当前回合塞一条建议，让模型自己判断要不要 switch_model
   pi.on("tool_execution_end", async (event: any, ctx: any) => {
     // 名单外的会话根本不参与兜底：不计数、不写日志，免得写代码时 debug.log 被刷
     if (!autoFailoverRoleOn()) { toolFailures = 0; return }
     if (event?.isError) {
       toolFailures++
-      log(`tool failure ${toolFailures}/2 · ${String(event?.toolName || "?")}`)
-      if (toolFailures >= 2) {
+      log(`tool failure ${toolFailures}/5 · ${String(event?.toolName || "?")}`)
+      if (toolFailures >= 5) {
         toolFailures = 0
-        // 只在本地模型上切云端看看情况；已经在云端就别来回踢
-        await failoverToOther(ctx, "连续两次工具调用失败", { onlyToCloud: true })
+        const o = config().models
+        let cur = ""
+        try { cur = modelIdOf(ctx) } catch { /* stale ctx */ }
+        // 只在「本地有在线可去」时建议；纯本地部署别建议一个切不过去的目标
+        if (o.local && o.cloud && cur === o.local && Date.now() - lastToolFailureHintAt >= 10 * 60_000) {
+          lastToolFailureHintAt = Date.now()
+          const hint = "【工具连续失败】已经连续 5 次工具调用失败。当前是本地模型；如果你判断是模型能力或上下文问题，可以调用 switch_model({ target: \"cloud\", reason: \"连续 5 次工具失败\" }) 切到在线再试；如果只是参数或环境问题，继续修，不要为了切而切。"
+          try {
+            ;(pi as any).sendMessage?.({ customType: "life-world-tool-failure", content: hint, display: false }, { deliverAs: "steer" })
+            log("tool failure hint · suggest cloud")
+          } catch (e) { log(`tool failure hint failed · ${String(e)}`) }
+        }
       }
     } else {
       toolFailures = 0
+      lastToolFailureHintAt = 0
     }
   })
 
@@ -6294,7 +6311,7 @@ export default function (pi: ExtensionAPI) {
   if (CHANNEL !== "group") addTool(pi, {
     name: "local_pin",
     label: "Local pin",
-    description: "本地锁定：临时「只用本地、不自动切走」的开关，和本地保护（只用在线）正好一对。开着的时候探活失败、模型无响应、工具连续失败两次都不会自动切到在线，适合用本地模型完整跑一个项目；打开时会先把当前会话切到本地，切不过去就不锁。只对「生效会话」名单（models.autoFailoverRoles，默认 qq/home）里的会话起作用。不传 enabled 就是查状态。",
+    description: "本地锁定：临时「只用本地、不自动切走」的开关，和本地保护（只用在线）正好一对。开着的时候探活失败、模型无响应都不会自动切到在线；工具连续失败 5 次也只给建议、不自动切，适合用本地模型完整跑一个项目；打开时会先把当前会话切到本地，切不过去就不锁。只对「生效会话」名单（models.autoFailoverRoles，默认 qq/home）里的会话起作用。不传 enabled 就是查状态。",
     parameters: {
       type: "object",
       properties: {

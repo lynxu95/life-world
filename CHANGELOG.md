@@ -15,6 +15,13 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.20] - 2026-12-09
+
+### 变更
+
+- 工具调用连续失败不再自动切换模型。阈值从 2 次改为 5 次；达到 5 次且当前是本地模型时，只通过 `sendMessage(..., { deliverAs: "steer" })` 向模型注入一条建议：可以调用 `switch_model({ target: "cloud" })`，由模型自己判断是否切换。参数/环境问题继续修，不为了切而切。
+- 新增 `pi/tests/tool-failure-hint.test.mjs`，防止以后又变回自动 failover。
+
 ## [1.18.19] - 2026-12-09
 
 ### 变更

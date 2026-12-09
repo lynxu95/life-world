@@ -1021,7 +1021,7 @@ function renderLocalPin(pin, baseOff, models, protectOn) {
   } else if (baseOff) {
     hint.textContent = "关着（life-world.json 里 autoFailover 基线就是关的）。"
   } else {
-    hint.textContent = "关着：探活失败、模型无响应、工具连续失败会自动切到另一个模型。"
+    hint.textContent = "关着：探活失败、模型无响应会自动切；工具连续失败 5 次只给模型建议，不自动切。"
   }
 }
 $("mf-enabled")?.addEventListener("change", async () => {
