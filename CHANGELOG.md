@@ -15,6 +15,15 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.19] - 2026-12-09
+
+### 变更
+
+- **delegate 改为后台子代理**：不再同步 `await`、不再有 180 秒硬超时。派发后立刻返回 job id，主会话可以继续回话；子代理进程 detached 运行，结果/退出码写 `bg/`，完成时走现有后台任务通知。用 `bg_status` / `bg_output` 看进展和结果，`bg_kill` 关闭。
+- 看板「会话」模块新增子代理列表：显示运行中数量、任务、模型、来源、耗时和状态；运行中的子代理可以手动「关闭」（`POST /api/subagent/kill`）。
+- `bg_status` / `bg_output` / `bg_kill` 的说明和后台完成通知都补上了子代理；`delegate` 任务与普通 `bg_run` 共用并行上限；手动关闭的任务不再补发「完成」通知。
+- 新增 `pi/tests/delegate-background.test.mjs`、`pi/tests/subagents-board.test.mjs`；修掉 `bg_run` 的局部 `log` 遮蔽、fd 泄漏和超限残留 job。
+
 ## [1.18.18] - 2026-12-07
 
 ### 变更

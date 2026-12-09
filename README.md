@@ -64,7 +64,7 @@
 | 超限自动换会话 | 上下文超限不切模型：QQ 自动新会话+重发，home 下一轮开始前换；CLI 用 `/new` |
 | 技能库 | `own` / `downloaded` + `INDEX.md`；`skill_list/read/run/toggle` |
 | MCP | pi 的 MCP（`~/.pi/agent/mcp.json`）在 qq/群、home、子代理和 cli 终端可用，默认走 codemode/tool-search 懒加载；服务器写 `exposure: "direct"` 可直接声明（首轮多等约 10 秒）；api 网关不加载 |
-| Web 看板 | 会话/模型/AI 日程/用量/记忆星图/日记/日志/快照，一页看完 |
+| Web 看板 | 会话/子代理/模型/AI 日程/用量/记忆星图/日记/日志/快照，一页看完；子代理可手动关闭 |
 | 运维 | `lwctl` 状态、切换、日志、重启、快照、用量；桥接守护、tmp 清理、日志轮转 |
 
 ## 安装
@@ -582,7 +582,7 @@ home（后台那个「总脑」）在日程、心跳、想起你、早上这些�
 `plan_next` · `check_alarm` · `cancel_alarm` · `heartbeat` · `heartbeat_stop` · `bg_run` · `bg_status` · `bg_output` · `bg_kill` · `check_proactive` · `reach_out` · `send_media` · `group_chat` · `kaomoji` · `memory_search` · `memory_day` · `memory_timeline` · `skill_list` · `skill_read` · `skill_run` · `skill_toggle` · `perceive` · `delegate` · `gal_choice` · `switch_model` · `thinking` · `local_protect` · `form` · `weather` · `ha` · `patch` · `web_search`
 
 - `web_search` 走 TinyFish keyless，免 API Key；
-- `delegate` 起独立 `pi -p` 子进程，深度 1 层；
+- `delegate` 后台派发独立 `pi -p` 子进程，立刻返回，不占当前这一轮；深度 1 层，不设硬超时；用 `bg_status` / `bg_output` 查、`bg_kill` 关，看板「会话」也会列出来；
 - `gal_choice` 终端单选面板，自动追加「其他（自己输入）」。
 
 ## lwctl 运维命令

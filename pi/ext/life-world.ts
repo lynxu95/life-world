@@ -1923,49 +1923,91 @@ function mediaTypeOf(path: string, kind?: string): "image" | "voice" | "file" {
   return "file"
 }
 
-function delegate(task: string, model?: string): Promise<string> {
-  return new Promise((resolvePromise) => {
-    if (DEPTH >= 1) { resolvePromise("子代理不能再开子代理。"); return }
-    let m = model || config().subagent.model || "deepseek-flash"
-    // 本地保护模式：子代理也不许跑本地，默认分身在本地就强制换在线（整机资源锁，不看会话名单）
-    if (localLockRaw()) {
-      const c = config().models
-      if (c.local && m === c.local) {
-        if (!c.cloud) { resolvePromise("本地保护模式开着，但没配在线模型，子代理跑不了。"); return }
-        m = c.cloud
-      }
+/**
+ * 后台子代理：照 bg_run 的方式 detached 起 pi -p，立刻返回 job id，不占主会话这一轮。
+ * 完成由 bg 轮询通知；随时用 bg_status / bg_output 查，看板也能看和关。
+ */
+function delegate(task: string, model?: string): string {
+  if (DEPTH >= 1) return "子代理不能再开子代理。"
+  let m = model || config().subagent.model || "deepseek-flash"
+  // 本地保护模式：子代理也不许跑本地，默认分身在本地就强制换在线（整机资源锁，不看会话名单）
+  if (localLockRaw()) {
+    const c = config().models
+    if (c.local && m === c.local) {
+      if (!c.cloud) return "本地保护模式开着，但没配在线模型，子代理跑不了。"
+      m = c.cloud
     }
-    const system = "你是一个被主 agent 调用的子代理。只完成给定的任务，输出可直接使用的结果；不要闲聊，不要调用 reach_out，不要开新的子代理。"
-    const args = ["-p", "--model", m, "--no-session", "--no-skills", "--no-extensions", "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search", "--no-context-files", "--system-prompt", system, task]
-    // detached 起独立进程组：超时/退出时连 pi 拉起的工具孙进程一起收，别留孤儿
-    const child = spawn(process.env.PI_BIN || "pi", args, { env: { ...process.env, LIFE_WORLD_DEPTH: String(DEPTH + 1), LIFE_WORLD_ROLE: "subagent" }, stdio: ["ignore", "pipe", "pipe"], detached: true })
-    let out = "", err = ""
-    let settled = false
-    let timer: any = null
-    const killGroup = () => {
-      const pid = Number(child.pid || 0)
-      if (!pid) return
-      try { process.kill(-pid, "SIGKILL") } catch { try { child.kill("SIGKILL") } catch { /* ignore */ } }
-    }
-    const finish = (text: string) => {
-      if (settled) return
-      settled = true
-      if (timer) clearTimeout(timer)
-      resolvePromise(text)
-    }
-    // 只有超时才收进程组：正常退出时 leader 可能已被回收，再 kill(-pid) 有极小概率误伤复用的进程组
-    timer = setTimeout(() => { killGroup(); finish("子代理超时（180 秒）。") }, 180_000)
-    const done = (code: number | null) => {
-      const text = out.trim()
-      finish(code === 0 && text ? text : `子代理失败（exit ${code}）：${(err || out).trim().slice(0, 500)}`)
-    }
-    child.stdout.on("data", (d) => { out += String(d) })
-    child.stderr.on("data", (d) => { err += String(d) })
-    child.on("error", (e) => finish(`子代理启动失败：${String(e)}`))
-    // pi 退出后孙进程可能还占着 stdout，close 会迟迟不来：exit 后留 200ms 收尾，别误报超时
-    child.on("exit", (code) => { const t = setTimeout(() => done(code), 200); ;(t as any).unref?.() })
-    child.on("close", (code) => done(code))
+  }
+  mkdirSync(BG_DIR, { recursive: true, mode: 0o700 })
+  const running = readBgJobs().filter((j) => bgState(j).state === "running")
+  if (running.length >= BG_MAX_PARALLEL) {
+    return `同时最多 ${BG_MAX_PARALLEL} 个后台任务/子代理，现在有 ${running.length} 个在跑：\n${running.map((j) => `- ${j.id} ${j.label || String(j.command || "").slice(0, 40)}`).join("\n")}`
+  }
+  const id = `bg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+  const logPath = join(BG_DIR, `${id}.log`)
+  const exitFile = join(BG_DIR, `${id}.exit`)
+  const jobFile = join(BG_DIR, `${id}.json`)
+  const system = "你是一个被主 agent 调用的子代理。只完成给定的任务，输出可直接使用的结果；不要闲聊，不要调用 reach_out，不要开新的子代理。"
+  const args = ["-p", "--model", m, "--no-session", "--no-skills", "--no-extensions", "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search", "--no-context-files", "--system-prompt", system, task]
+  const piBin = process.env.PI_BIN || "pi"
+  const cmd = [piBin, ...args].map(shqPath).join(" ")
+  const job = {
+    id, kind: "delegate", agent: "subagent",
+    label: `子代理：${String(task || "").replace(/\s+/g, " ").trim().slice(0, 46)}`,
+    task: String(task || "").slice(0, 4000), model: m,
+    notify: true, notified: false,
+    command: cmd.slice(0, 2000),
+    origin: heartbeatOwner(),
+    pid: 0, startedAt: new Date().toISOString(), endedAt: null, exitCode: null,
+    log: logPath, exit: exitFile, cwd: WORLD,
+  }
+  const finishJob = (patch: Record<string, any>) => {
+    try {
+      const cur = JSON.parse(readFileSync(jobFile, "utf8"))
+      atomicWrite(jobFile, JSON.stringify({ ...cur, ...patch }, null, 2))
+    } catch (e) { log(`delegate job update failed · ${String(e)}`) }
+  }
+  let child: any = null
+  let fd: number | undefined
+  try {
+    fd = openSync(logPath, "a", 0o600)
+    // 让子进程自己写退出码：主进程中途退出/重启也丢不了结果
+    const runner = `(${cmd}); __bg_code=$?; printf '%s' "$__bg_code" > ${shqPath(exitFile)}`
+    // 不用 -l：登录 shell 在 Debian/Ubuntu 会重设 PATH，可能把 ~/.pi/agent/bin 里的 pi 丢掉
+    child = spawn("/bin/bash", ["-c", runner], {
+      cwd: WORLD, detached: true,
+      stdio: ["ignore", fd, fd],
+      env: { ...process.env, LIFE_WORLD_DEPTH: String(DEPTH + 1), LIFE_WORLD_ROLE: "subagent" },
+    })
+  } catch (e) {
+    return `子代理起不来：${String(e)}`
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd) } catch { /* ignore */ } }
+  }
+  job.pid = child.pid || 0
+  try {
+    atomicWrite(jobFile, JSON.stringify(job, null, 2))
+  } catch (e) {
+    if (child.pid) { try { process.kill(-Number(child.pid), "SIGKILL") } catch { /* ignore */ } }
+    return `子代理记录写不进去，已撤掉：${String(e)}`
+  }
+  child.on("error", (e: any) => {
+    log(`delegate spawn failed · ${String(e)}`)
+    try { appendFileSync(logPath, `spawn error: ${String(e)}\n`) } catch { /* ignore */ }
+    finishJob({ endedAt: new Date().toISOString(), exitCode: 1, signal: null })
   })
+  child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
+    // .exit 仍然是跨重启的真源；这里补 endedAt 让看板耗时不再一直涨
+    finishJob({ endedAt: new Date().toISOString(), exitCode: code, signal: signal || null })
+  })
+  child.unref()
+  const runningNow = readBgJobs().filter((j) => bgState(j).state === "running")
+  if (runningNow.length > BG_MAX_PARALLEL) {
+    if (job.pid) { try { process.kill(-Number(job.pid), "SIGKILL") } catch { /* ignore */ } }
+    for (const f of [jobFile, logPath, exitFile]) { try { unlinkSync(f) } catch { /* ignore */ } }
+    return `同时最多 ${BG_MAX_PARALLEL} 个后台任务/子代理，这次没排上。`
+  }
+  return `已派给后台子代理：${id}（模型 ${m}）\n完成时会自动叫你；随时用 bg_status({ id: "${id}" }) / bg_output({ id: "${id}" }) 看；不想等了用 bg_kill({ id: "${id}" })，看板「会话」里也能看和手动关闭。`
 }
 
 // ———————— 定时器 ————————
@@ -3419,7 +3461,10 @@ async function tick(): Promise<void> {
             }
             let delivered = false
             for (const [origin, jobs] of groups) {
-              const text = `【后台任务完成】\n${jobs.map(fmt).join("\n")}\n看输出用 bg_output({ id })。`
+              const allDelegate = jobs.every((j) => j.kind === "delegate")
+              const failed = jobs.some((j) => j.state === "failed")
+              const title = allDelegate ? (failed ? "子代理失败" : "子代理完成") : (failed ? "后台任务失败" : "后台任务完成")
+              const text = `【${title}】\n${jobs.map(fmt).join("\n")}\n看输出用 bg_output({ id })；子代理也可以在看板「会话」里看/关。`
               if (!deliverWake({ origin, reason: "后台任务完成" }, text, { context: true })) {
                 log(`bg notify send failed (${origin}), retry next tick`)
                 continue
@@ -5635,31 +5680,34 @@ export default function (pi: ExtensionAPI) {
         return ok(`同时最多 ${BG_MAX_PARALLEL} 个后台任务，现在有 ${running.length} 个在跑：\n${running.map((j) => `- ${j.id} ${j.label || String(j.command).slice(0, 40)}`).join("\n")}`)
       }
       const id = `bg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-      const log = join(BG_DIR, `${id}.log`)
+      const logPath = join(BG_DIR, `${id}.log`)
       const exitFile = join(BG_DIR, `${id}.exit`)
+      const jobFile = join(BG_DIR, `${id}.json`)
       const job = {
         id, label: String(params?.label || "").replace(/\s+/g, " ").trim().slice(0, 60),
         notify: params?.notify === true, notified: false,
         command: command.slice(0, 2000),
         origin: heartbeatOwner(),
         pid: 0, startedAt: new Date().toISOString(), endedAt: null, exitCode: null,
-        log, exit: exitFile, cwd: ROOT,
+        log: logPath, exit: exitFile, cwd: ROOT,
       }
       let child
+      let fd: number | undefined
       try {
-        const fd = openSync(log, "a", 0o600)
+        fd = openSync(logPath, "a", 0o600)
         // 让命令自己把退出码写进文件：pi 进程中途退出也丢不了结果
         const runner = `(${command}); __bg_code=$?; printf '%s' "$__bg_code" > ${shqPath(exitFile)}`
         child = spawn("/bin/bash", ["-lc", runner], { cwd: ROOT, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env } })
-        closeSync(fd)
       } catch (e) {
         return ok(`后台进程起不来：${String(e)}`)
+      } finally {
+        if (fd !== undefined) { try { closeSync(fd) } catch { /* ignore */ } }
       }
       job.pid = child.pid || 0
       try {
         atomicWrite(join(BG_DIR, `${id}.json`), JSON.stringify(job, null, 2))
       } catch (e) {
-        try { process.kill(-Number(child.pid), "SIGKILL") } catch { /* ignore */ }
+        if (child.pid) { try { process.kill(-Number(child.pid), "SIGKILL") } catch { /* ignore */ } }
         return ok(`任务记录写不进去，已撤掉：${String(e)}`)
       }
       child.on("exit", (code, signal) => {
@@ -5672,22 +5720,32 @@ export default function (pi: ExtensionAPI) {
           writeFileSync(file, JSON.stringify(cur, null, 2), { mode: 0o600 })
         } catch { /* ignore */ }
       })
-      child.on("error", (e) => log(`bg_run spawn failed · ${String(e)}`))
+      child.on("error", (e) => {
+        log(`bg_run spawn failed · ${String(e)}`)
+        try { appendFileSync(logPath, `spawn error: ${String(e)}\n`) } catch { /* ignore */ }
+        try {
+          const cur = JSON.parse(readFileSync(jobFile, "utf8"))
+          cur.endedAt = new Date().toISOString()
+          cur.exitCode = 1
+          atomicWrite(jobFile, JSON.stringify(cur, null, 2))
+        } catch { /* ignore */ }
+      })
       child.unref()
       // 跨进程（home + qq）可能同时通过检查，起完再复核一次
       const runningNow = readBgJobs().filter((j) => bgState(j).state === "running")
       if (runningNow.length > BG_MAX_PARALLEL) {
-        try { process.kill(-Number(job.pid), "SIGKILL") } catch { /* ignore */ }
+        if (job.pid) { try { process.kill(-Number(job.pid), "SIGKILL") } catch { /* ignore */ } }
+        for (const f of [jobFile, logPath, exitFile]) { try { unlinkSync(f) } catch { /* ignore */ } }
         return ok(`同时最多 ${BG_MAX_PARALLEL} 个后台任务，这次没排上。`)
       }
-      return ok(`已在后台跑起来：${id}${job.label ? `（${job.label}）` : ""}\npid ${job.pid} · 日志 ${log}\n可以先去回话；跑完用 bg_status({ id: "${id}" }) 看结果，bg_output({ id: "${id}" }) 读输出。`)
+      return ok(`已在后台跑起来：${id}${job.label ? `（${job.label}）` : ""}\npid ${job.pid} · 日志 ${logPath}\n可以先去回话；跑完用 bg_status({ id: "${id}" }) 看结果，bg_output({ id: "${id}" }) 读输出。`)
     },
   })
 
   addTool(pi, {
     name: "bg_status",
     label: "Background status",
-    description: "看后台任务：不传 id 列出最近的，传 id 看单条。",
+    description: "看后台任务/子代理：不传 id 列出最近的，传 id 看单条；子代理也在里面。",
     parameters: { type: "object", properties: { id: { type: "string", description: "任务 id，可省略" } } },
     async execute(_id: string, params: any) {
       if (JUDGE || CHANNEL === "group") return ok("这个会话不能看后台任务。")
@@ -5702,7 +5760,13 @@ export default function (pi: ExtensionAPI) {
           : st.state === "done" ? "完成"
           : st.state === "failed" ? (st.signal ? `被 ${st.signal} 终止` : `失败（退出码 ${st.code}）`)
           : "已结束（未知）"
-        const endMs = j.endedAt ? Date.parse(j.endedAt) : Date.now()
+        let endMs = j.endedAt ? Date.parse(j.endedAt) : Date.now()
+        // 父进程异常退出时可能没写 endedAt，用 .exit 的 mtime 兜底
+        if (!j.endedAt && st.code !== null) {
+          try { endMs = statSync(j.exit).mtimeMs } catch { /* ignore */ }
+        } else if (st.state === "unknown") {
+          endMs = Number.isFinite(Date.parse(j.startedAt)) ? Date.parse(j.startedAt) : Date.now()
+        }
         const spent = bgSpan(Math.max(0, endMs - Date.parse(j.startedAt)))
         return `- ${j.id} · ${state} · 用了 ${spent} · ${j.label || String(j.command).slice(0, 50)}${st.state === "running" ? ` · pid ${j.pid}` : ""}\n  日志：${j.log}`
       })
@@ -5713,7 +5777,7 @@ export default function (pi: ExtensionAPI) {
   addTool(pi, {
     name: "bg_output",
     label: "Background output",
-    description: "读后台任务的输出，默认最后 40 行。",
+    description: "读后台任务/子代理的输出，默认最后 40 行。",
     parameters: {
       type: "object",
       properties: {
@@ -5745,23 +5809,36 @@ export default function (pi: ExtensionAPI) {
   addTool(pi, {
     name: "bg_kill",
     label: "Background kill",
-    description: "停掉一个后台任务（连同它的整个进程组）。卡住、跑飞了、不想等的时候用。",
+    description: "停掉一个后台任务或子代理（连同它的整个进程组）。卡住、跑飞了、不想等的时候用。",
     parameters: { type: "object", properties: { id: { type: "string", description: "任务 id" } }, required: ["id"] },
     async execute(_id: string, params: any) {
       if (JUDGE || CHANNEL === "group") return ok("这个会话不能管后台任务。")
       const id = String(params?.id || "").trim()
       if (!/^bg-\d+-[a-z0-9]+$/i.test(id)) return ok("任务 id 不对。")
-      let job: any
-      try { job = JSON.parse(readFileSync(join(BG_DIR, `${id}.json`), "utf8")) } catch { return ok(`没有这个任务：${id}`) }
+      const job = readBgJobs().find((j) => j.id === id)
+      if (!job) return ok(`没有这个任务：${id}`)
       if (!bgAlive(job)) return ok(`这个任务已经结束了（${bgState(job).state}）。`)
+      const pid = Number(job.pid || 0)
+      if (!pid) return ok("这个任务没有 pid，关不了。")
       const sig = (s: string) => {
-        try { process.kill(-Number(job.pid), s) } catch {
-          try { process.kill(Number(job.pid), s) } catch { /* ignore */ }
+        try { process.kill(-pid, s) } catch {
+          try { process.kill(pid, s) } catch { /* ignore */ }
         }
       }
       sig("SIGTERM")
       await new Promise((r) => setTimeout(r, 800))
-      if (bgAlive(job)) sig("SIGKILL")
+      let signal = "SIGTERM"
+      if (bgAlive(job)) { sig("SIGKILL"); signal = "SIGKILL"; await new Promise((r) => setTimeout(r, 600)) }
+      // 还活着就别写 endedAt，否则之后会假报「已结束」且无法再关
+      if (bgAlive(job)) return ok(`已发 SIGKILL，但 ${id} 还在跑。`)
+      try {
+        const cur = JSON.parse(readFileSync(join(BG_DIR, `${id}.json`), "utf8"))
+        cur.endedAt = new Date().toISOString()
+        cur.exitCode = null
+        cur.signal = signal
+        cur.notify = false // 手动关掉的任务别再报「完成」
+        atomicWrite(join(BG_DIR, `${id}.json`), JSON.stringify(cur, null, 2))
+      } catch { /* ignore */ }
       return ok(`已停止 ${id}。`)
     },
   })
@@ -7139,11 +7216,11 @@ export default function (pi: ExtensionAPI) {
   addTool(pi, {
     name: "delegate",
     label: "Delegate subagent",
-    description: "把一个耗时/并发的任务交给独立 pi 子进程（隔离上下文）。零第三方扩展，最多一层。",
+    description: "把耗时/并发的任务派给后台子代理（独立 pi 进程、隔离上下文），立刻返回，不占当前这一轮；完成会通知你。用 bg_status/bg_output 查看，看板「会话」也能看和关。最多一层。",
     parameters: { type: "object", properties: { task: { type: "string", description: "完整任务、输入和验收标准" }, model: { type: "string", description: "可选模型，默认 deepseek-flash" } }, required: ["task"] },
     async execute(_id: string, params: any) {
       if (JUDGE || CHANNEL === "group") return ok("这个会话不能用子代理。")
-      const text = await delegate(String(params.task || ""), params.model ? String(params.model) : undefined)
+      const text = delegate(String(params.task || ""), params.model ? String(params.model) : undefined)
       return ok(text)
     },
   })

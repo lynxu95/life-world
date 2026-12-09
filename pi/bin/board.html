@@ -233,6 +233,17 @@ input[type=checkbox]{accent-color:var(--accent)}
 .af-roles label.check{margin-bottom:0}
 @media (max-width:1080px){.sess-wrap{flex-direction:column}.sr-side{width:100%;margin-left:0}}
 .sessions{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.subagents{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.sa-head{font-size:11px;color:var(--muted);margin-bottom:6px}
+.sa-empty{font-size:11px;color:var(--faint)}
+.sa-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.sa-row:last-child{border-bottom:0}
+.sa-main{min-width:0;flex:1}
+.sa-title{font-size:12px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sa-meta{font-size:11px;color:var(--muted);font-family:var(--mono);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sa-row button{flex:none}
+.sa-state{font-size:11px;color:var(--faint);flex:none}
+
 .card{border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px 11px;background:var(--panel-2);min-width:0}
 .card .top{display:flex;align-items:baseline;gap:8px}
 .card .name{font-weight:650;font-family:var(--mono);font-size:12px}
@@ -517,6 +528,7 @@ pre.log{margin:0;max-height:320px;overflow:auto;background:var(--panel-2);border
             <div class="hint" id="sr-hint">闲下来超过这个时长，下一轮开始前就换新会话；大窗口模型接近窗口 60% 时也会换。</div>
           </div>
         </div>
+        <div class="subagents" id="subagents"></div>
       </section>
         <section>
           <div class="sec-head"><h2>今日</h2><span class="spacer"></span><span class="sec-note" id="today-note">…</span></div>
@@ -1255,6 +1267,7 @@ async function loadOverview() {
     $("hb-dot").className = "dot"
     $("hb-text").textContent = `在线 · ${d.sessions.length} 个会话`
     renderSessions(d.sessions, d.models)
+    renderSubagents(d.subagents)
     renderAutoFailover(d.models)
     if (!careTouched) {
       $("care-random").checked = d.care?.randomEnabled !== false
@@ -1396,6 +1409,62 @@ setInterval(() => {
     if (t) t.textContent = busyTextOf(el)
   })
 }, 1000)
+
+function subagentStateLabel(s, signal, killed) {
+  if (killed) return "已关闭"
+  if (signal) return "已终止"
+  if (s === "running") return "运行中"
+  if (s === "done") return "完成"
+  if (s === "failed") return "失败"
+  return "已结束"
+}
+function subagentSpan(ms) {
+  const sec = Math.max(0, Math.round(Number(ms || 0) / 1000))
+  if (sec < 60) return `${sec} 秒`
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min} 分 ${sec % 60} 秒`
+  return `${Math.floor(min / 60)} 小时 ${min % 60} 分`
+}
+function renderSubagents(sa) {
+  const el = $("subagents")
+  if (!el) return
+  const items = Array.isArray(sa?.items) ? sa.items : []
+  const running = items.filter((x) => x.state === "running")
+  el.innerHTML = ""
+  if (!items.length) {
+    const empty = document.createElement("div"); empty.className = "sa-empty"; empty.textContent = "子代理：无"
+    el.append(empty); return
+  }
+  const head = document.createElement("div"); head.className = "sa-head"; head.textContent = `子代理 · ${running.length} 个在跑`
+  el.append(head)
+  for (const s of items.slice(0, 8)) {
+    const row = document.createElement("div"); row.className = "sa-row"
+    const main = document.createElement("div"); main.className = "sa-main"
+    const title = document.createElement("div"); title.className = "sa-title"; title.textContent = s.label || s.task || s.id
+    title.title = s.task || s.label || s.id
+    const meta = document.createElement("div"); meta.className = "sa-meta"
+    meta.textContent = [s.model, s.origin, subagentStateLabel(s.state, s.signal, s.killed), subagentSpan(s.elapsedMs)].filter(Boolean).join(" · ")
+    main.append(title, meta)
+    row.append(main)
+    if (s.state === "running") {
+      const b = document.createElement("button"); b.textContent = "关闭"
+      b.onclick = async () => {
+        if (!confirm(`关闭子代理 ${s.id}？`)) return
+        b.disabled = true; b.textContent = "关闭中…"
+        try {
+          const r = await postJson("/api/subagent/kill", { id: s.id })
+          b.textContent = r?.msg?.includes("已经结束") ? "已结束" : "已关闭"
+        } catch { b.textContent = "失败" }
+        setTimeout(loadOverview, 800)
+      }
+      row.append(b)
+    } else {
+      const st = document.createElement("span"); st.className = "sa-state"; st.textContent = subagentStateLabel(s.state, s.signal, s.killed)
+      row.append(st)
+    }
+    el.append(row)
+  }
+}
 
 function thinkingLabelOf(v) {
   const key = String(v || "").trim().toLowerCase()

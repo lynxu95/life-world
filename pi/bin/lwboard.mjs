@@ -9,11 +9,11 @@
  */
 import http from "node:http"
 import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { homedir } from "node:os"
 import { createRequire } from "node:module"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { backupWorld, backupLog, backupSize } from "./world-backup.mjs"
 import { usageStats } from "./usage-stats.mjs"
 import { appendCommand, waitAck } from "./control-queue.mjs"
@@ -25,6 +25,7 @@ const CONFIG_FILE = join(ROOT, "life-world.json")
 const HA_SECRET_FILE = join(WORLD, "机密抽屉", "钥匙串", "homeassistant.json")
 const FORMS_FILE = join(WORLD, "identity", "化形表.md")
 const STATUS_DIR = join(ROOT, "status")
+const BG_DIR = join(ROOT, "bg")
 const MEM_INDEX_FILE = join(ROOT, "memory-index.db")
 const boardCfg = (() => {
   try {
@@ -276,6 +277,83 @@ function sessions() {
     .filter((s) => pidAlive(Number(s.pid)) && Date.now() - Date.parse(s.updated || 0) < 90_000)
     .sort((a, b) => String(a.roleKey).localeCompare(String(b.roleKey)))
 }
+/** 读 bg/ 下的 job（delegate 与 bg_run 共用）；文件名、日志、退出文件都必须在 bg/ 里 */
+function readBgJobs() {
+  try {
+    return readdirSync(BG_DIR)
+      .filter((f) => f.endsWith(".json"))
+      .map((f) => {
+        try {
+          const j = readJson(join(BG_DIR, f), null)
+          if (!j || typeof j !== "object" || `${j.id}.json` !== f) return null
+          if (j.log && !String(j.log).startsWith(BG_DIR + sep)) return null
+          if (j.exit && !String(j.exit).startsWith(BG_DIR + sep)) return null
+          return j
+        } catch { return null }
+      })
+      .filter(Boolean)
+  } catch { return [] }
+}
+function bgAlive(job) {
+  if (!job || job.endedAt || !job.pid) return false
+  const marker = String(job.exit || "")
+  if (marker) {
+    const psBin = existsSync("/bin/ps") ? "/bin/ps" : "ps"
+    const r = spawnSync(psBin, ["-p", String(job.pid), "-o", "args="], { encoding: "utf8", timeout: 2000 })
+    if (r.error) return false
+    const args = String(r.stdout || "")
+    return !!args && args.includes(marker)
+  }
+  try { process.kill(Number(job.pid), 0); return true } catch { return false }
+}
+function bgJobState(job) {
+  let code = null
+  try {
+    const raw = readFileSync(job.exit || join(BG_DIR, `${job.id}.exit`), "utf8").trim()
+    const n = Number(raw)
+    if (raw !== "" && Number.isFinite(n)) code = n
+  } catch { /* 还没写 */ }
+  if (code !== null) return { state: code === 0 ? "done" : "failed", code }
+  if (job.endedAt) return { state: "failed", code: null, signal: job.signal || null }
+  if (bgAlive(job)) return { state: "running", code: null }
+  return { state: "unknown", code: null }
+}
+/** 子代理列表：bg_run 的普通任务不算，只看 kind=delegate */
+function subagents() {
+  const now = Date.now()
+  const items = readBgJobs()
+    .filter((j) => j.kind === "delegate")
+    .map((j) => {
+      const st = bgJobState(j)
+      const started = Date.parse(j.startedAt || "")
+      // 父进程异常退出时可能没写 endedAt，用 .exit 的 mtime 兜底
+      let end = j.endedAt ? Date.parse(j.endedAt) : now
+      if (!j.endedAt && st.code !== null) {
+        try { end = statSync(j.exit).mtimeMs } catch { /* ignore */ }
+      } else if (st.state === "unknown") {
+        // 进程没了又没退出码：别让耗时一直涨
+        end = Number.isFinite(started) ? started : now
+      }
+      return {
+        id: j.id,
+        label: j.label || String(j.task || "").replace(/\s+/g, " ").slice(0, 60),
+        task: String(j.task || "").slice(0, 300),
+        model: j.model || "",
+        origin: j.origin || "home",
+        pid: j.pid || 0,
+        state: st.state,
+        signal: st.signal || null,
+        killed: j.notify === false && !!st.signal,
+        exitCode: st.code,
+        startedAt: j.startedAt || "",
+        endedAt: j.endedAt || null,
+        elapsedMs: Number.isFinite(started) ? Math.max(0, end - started) : 0,
+      }
+    })
+    .sort((a, b) => (a.state === "running" ? 0 : 1) - (b.state === "running" ? 0 : 1) || String(b.startedAt).localeCompare(String(a.startedAt)))
+  return { running: items.filter((x) => x.state === "running").length, items: items.slice(0, 20) }
+}
+
 /** AI 日程：只取 world.json 里 plan_next 排的闹钟；随机想起不在 alarms 里 */
 function scheduleList(limit = 50) {
   const state = readJson(join(WORLD, "world.json"), {})
@@ -680,6 +758,7 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 200, {
         sessions: sessions(),
+        subagents: subagents(),
         models: c.models || {},
         subagent: c.subagent || {},
         modelMode: readJson(join(ROOT, "model-mode.json"), null),
@@ -869,6 +948,37 @@ const server = http.createServer(async (req, res) => {
       const cmd = appendCommand(ROOT, { target, action: "abort", reason: "lwboard 中断当前轮" })
       const st = await waitAck(ROOT, cmd.id, target, 12_000)
       return json(res, 200, st ? { ok: !!st.ok, msg: st.msg } : { ok: false, msg: "超时：会话没响应中断" })
+    }
+    if (req.method === "GET" && url.pathname === "/api/subagents") {
+      return json(res, 200, { ok: true, ...subagents() })
+    }
+    if (req.method === "POST" && url.pathname === "/api/subagent/kill") {
+      const data = await body(req)
+      const id = String(data?.id || "").trim()
+      if (!/^bg-\d+-[a-z0-9]+$/i.test(id)) return json(res, 400, { ok: false, msg: "子代理 id 不对" })
+      const job = readBgJobs().find((j) => j.id === id && j.kind === "delegate")
+      if (!job) return json(res, 404, { ok: false, msg: "没有这个子代理" })
+      const st = bgJobState(job)
+      if (st.state !== "running") return json(res, 200, { ok: true, msg: `子代理已经结束（${st.state}）` })
+      const pid = Number(job.pid || 0)
+      // pid=0 时 process.kill(0) 会发给调用者自己的进程组，必须拦住
+      if (!pid) return json(res, 400, { ok: false, msg: "子代理没有 pid，无法关闭" })
+      const sig = (s) => {
+        try { process.kill(-pid, s) } catch { try { process.kill(pid, s) } catch { /* ignore */ } }
+      }
+      sig("SIGTERM")
+      await new Promise((r) => setTimeout(r, 800))
+      let signal = "SIGTERM"
+      if (bgAlive(job)) { sig("SIGKILL"); signal = "SIGKILL"; await new Promise((r) => setTimeout(r, 600)) }
+      if (bgAlive(job)) return json(res, 500, { ok: false, msg: `关闭 ${id} 失败：进程还活着` })
+      try {
+        job.endedAt = new Date().toISOString()
+        job.exitCode = null
+        job.signal = signal
+        job.notify = false
+        writeAtomic(join(BG_DIR, `${id}.json`), JSON.stringify(job, null, 2))
+      } catch { /* ignore */ }
+      return json(res, 200, { ok: true, msg: `已关闭子代理 ${id}` })
     }
     if (req.method === "POST" && url.pathname === "/api/restart") {
       const data = await body(req)
