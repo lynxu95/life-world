@@ -62,6 +62,7 @@
   开着时探活失败、模型无响应、工具连续失败都不会自动切走，适合用本地模型完整跑一个项目；`local_pin()` 查状态，跑完记得解除。
 - 本地保护：`local_protect({ enabled: true|false, reason: "打游戏" })`（不传参数查状态）
 - 子代理：`delegate({ task: "完整任务、输入和验收标准", model: "provider/model（可选）" })`，后台跑、立刻返回；用 `bg_status` / `bg_output` 看，`bg_kill` 关，看板「会话」也会列出来
+- 顾问：`consult_advisor({ brief: "完整问题、背景、约束" })`，一次性后台咨询，旗舰模型、无人格/上下文，带 read/bash/edit/write + patch + memory；默认只给建议；要它直接改，brief 里写「请直接修改/执行」（提示词约束，不是沙箱）；完成走通知
 - gal 选项：`gal_choice({ question: "镜头停在哪，一句", options: ["…", "…"] })`
 
 ## 文件

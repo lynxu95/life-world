@@ -283,6 +283,7 @@ QQ / home 在**大窗口模型（≥100k）**下，上下文接近窗口 **60%**
     "group": { "enabled": false, "keywords": ["铃"], "interjectChance": 0.05, "cooldownMs": 8000, "sessionIdleMinutes": 120, "maxFileBytes": 104857600, "maxBatchBytes": 209715200 }
   },
   "subagent": { "model": "deepseek-flash" },
+  "advisor": { "model": "" },
   "multimodal": { "enabled": false, "model": "", "timeoutMs": 300000, "warnImageBytes": 8388608, "warnVideoBytes": 209715200 },
   "localModel": { "enabled": true, "keepRecent": 20, "foldToolResults": 6, "resultChars": 300, "foldingThinkingTurns": 0 },
   "models": {
@@ -579,10 +580,11 @@ home（后台那个「总脑」）在日程、心跳、想起你、早上这些�
 
 ## 工具
 
-`plan_next` · `check_alarm` · `cancel_alarm` · `heartbeat` · `heartbeat_stop` · `bg_run` · `bg_status` · `bg_output` · `bg_kill` · `check_proactive` · `reach_out` · `send_media` · `group_chat` · `kaomoji` · `memory_search` · `memory_day` · `memory_timeline` · `skill_list` · `skill_read` · `skill_run` · `skill_toggle` · `perceive` · `delegate` · `gal_choice` · `switch_model` · `thinking` · `local_protect` · `form` · `weather` · `ha` · `patch` · `web_search`
+`plan_next` · `check_alarm` · `cancel_alarm` · `heartbeat` · `heartbeat_stop` · `bg_run` · `bg_status` · `bg_output` · `bg_kill` · `check_proactive` · `reach_out` · `send_media` · `group_chat` · `kaomoji` · `memory_search` · `memory_day` · `memory_timeline` · `skill_list` · `skill_read` · `skill_run` · `skill_toggle` · `perceive` · `delegate` · `consult_advisor` · `gal_choice` · `switch_model` · `thinking` · `local_protect` · `form` · `weather` · `ha` · `patch` · `web_search`
 
 - `web_search` 走 TinyFish keyless，免 API Key；
 - `delegate` 后台派发独立 `pi -p` 子进程，立刻返回，不占当前这一轮；深度 1 层，不设硬超时；用 `bg_status` / `bg_output` 查、`bg_kill` 关，看板「会话」也会列出来；
+- `consult_advisor` 一次性后台顾问，用看板「模型设置 → 顾问」配的旗舰模型；无人格/上下文，带 read/bash/edit/write + patch + memory，默认只给建议，要动手需 brief 明确写「请直接修改/执行」；完成走后台通知；
 - `gal_choice` 终端单选面板，自动追加「其他（自己输入）」。
 
 ## lwctl 运维命令

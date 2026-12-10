@@ -15,6 +15,16 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.21] - 2026-12-10
+
+### 新增
+
+- **顾问子代理**：`consult_advisor({ brief })` 一次性后台咨询，看板「模型设置 → 顾问」配置旗舰模型（`advisor.model`），不设并发上限、不设自动关闭。
+- 顾问由独立 `ROLE=advisor` 分支启动：不注入人格/身份/状态/定时器，只注册 memory 工具和哈希 `patch`，同时带 pi 默认 `read/bash/edit/write`；默认提示词要求优先给建议，除非明确要求才动手。
+- 顾问跑完走后台任务通知（标题「顾问完成/失败」），结果用 `bg_status` / `bg_output` 查看。
+- 看板模型设置新增「顾问」下拉；`/api/models` 保存并返回 `advisor.model`。
+- 新增 `pi/tests/advisor.test.mjs`，并补看板配置保存测试。
+
 ## [1.18.20] - 2026-12-09
 
 ### 变更

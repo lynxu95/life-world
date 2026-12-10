@@ -53,6 +53,9 @@
   "subagent": {
     "model": "deepseek-flash"
   },
+  "advisor": {
+    "model": ""
+  },
   "multimodal": {
     "enabled": false,
     "model": "",

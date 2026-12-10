@@ -16,7 +16,7 @@
 - **天气**：`weather()` 查今天的；`weather({ city: "杭州", remember: true })` 换默认城市（出差时用）；
 - **化形（默认关，看板开启）**：`form()` 看当前化形与来源；`form({ name: "小狐狸" })` 设本地/未登记厂商时自己挑的标签（全机统一）。
 - **思考档位**：`thinking()` 查看；`thinking({ level: "off|low|medium|high" })` 调整（仅本地模型 + 生效会话名单；在线会拒绝；看板「会话」卡片显示实际档位，本地/在线都显示）。
-- **模型**：`switch_model` 切换与查状态；`local_protect` 本地保护（临时只用在线，游戏/做图时用）；`local_pin` 本地锁定（临时不自动切走，本地模型跑长任务时用）；`delegate` 后台派子代理（`bg_status` / `bg_output` 查，`bg_kill` 关，看板「会话」可看/关）；`gal_choice` 终端选项面板（只在终端里用）。
+- **模型**：`switch_model` 切换与查状态；`local_protect` 本地保护（临时只用在线，游戏/做图时用）；`local_pin` 本地锁定（临时不自动切走，本地模型跑长任务时用）；`delegate` 后台派子代理（`bg_status` / `bg_output` 查，`bg_kill` 关，看板「会话」可看/关）；`consult_advisor` 一次性后台问顾问（旗舰模型、无人格，带 read/bash/edit/write + patch + memory，默认只建议，要动手 brief 写「请直接修改/执行」）；`gal_choice` 终端选项面板（只在终端里用）。
 - **后台**：`bg_run` 跑长命令（`notify: true` 跑完叫你）、`bg_status` / `bg_output` / `bg_kill`。
 - **文件**：直接用 `read` / `write` / `edit` / `grep` / `ls` / `bash`；`机密抽屉/` 云端模式一律不许碰。
 - **插件更新**：`lwctl check-update` 只查；发现有更新让用户在看板点「更新插件」，**别自己跑 update**（会把自己杀掉）。

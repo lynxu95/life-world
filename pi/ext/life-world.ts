@@ -402,6 +402,8 @@ interface Config {
   world: { enabled: boolean; running: boolean; reviewHour: number; fallbackWakeTime: string; recentLimit: number; heartbeatMaxMinutes: number; heartbeatEnabled: boolean; hydrate: { hours: number; chars: number; mapDays: number } }
   bridge: { enabled: boolean; ownerQQ: number; wsUrl: string; group: { enabled: boolean; id?: string } }
   subagent: { model: string }
+  /** 一次性后台顾问：无上下文/人格，只用 memory 工具 */
+  advisor: { model: string }
   multimodal: MultimodalOptions
   localModel: LocalModelOptions
   models: ModelSwitchOptions
@@ -525,6 +527,7 @@ function config(): Config {
     world: { enabled: true, running: true, reviewHour: 23, fallbackWakeTime: "09:00", recentLimit: 80, heartbeatMaxMinutes: 20, heartbeatEnabled: true, hydrate: { hours: 48, chars: 2000, mapDays: 3 } },
     bridge: { enabled: false, ownerQQ: 0, wsUrl: "ws://127.0.0.1:3001", group: { enabled: false } },
     subagent: { model: "deepseek-flash" },
+    advisor: { model: "" },
     multimodal: { enabled: false, model: "", timeoutMs: 300_000, warnImageBytes: 8 * 1024 * 1024, warnVideoBytes: 200 * 1024 * 1024 },
     localModel: { enabled: false, keepRecent: 20, foldToolResults: 6, resultChars: 300, foldingThinkingTurns: 0, debugStats: false },
     models: { local: "", cloud: "deepseek/deepseek-flash", autoFailover: true, autoFailoverRoles: ["qq", "home"], localHealthUrl: "", cloudHealthUrl: "", probeTimeoutMs: 4000, cooldownMs: 60000, thinking: { defaultLocal: "off", byRole: {}, cloudByRole: {} } },
@@ -552,6 +555,7 @@ function config(): Config {
     world: { ...base.world, ...(raw.world || {}), hydrate: { ...base.world.hydrate, ...((raw.world || {}).hydrate || {}) } },
     bridge: { ...base.bridge, ...(raw.bridge || {}), group: { ...base.bridge.group, ...((raw.bridge || {}).group || {}) } },
     subagent: { ...base.subagent, ...(raw.subagent || {}) },
+    advisor: { ...base.advisor, ...(raw.advisor || {}) },
     multimodal: { ...base.multimodal, ...(raw.multimodal || {}) },
     localModel: { ...base.localModel, ...(raw.localModel || {}) },
     models: {
@@ -1939,7 +1943,7 @@ function delegate(task: string, model?: string): string {
     }
   }
   mkdirSync(BG_DIR, { recursive: true, mode: 0o700 })
-  const running = readBgJobs().filter((j) => bgState(j).state === "running")
+  const running = readBgJobs().filter((j) => j.kind !== "advisor" && bgState(j).state === "running")
   if (running.length >= BG_MAX_PARALLEL) {
     return `同时最多 ${BG_MAX_PARALLEL} 个后台任务/子代理，现在有 ${running.length} 个在跑：\n${running.map((j) => `- ${j.id} ${j.label || String(j.command || "").slice(0, 40)}`).join("\n")}`
   }
@@ -2001,13 +2005,91 @@ function delegate(task: string, model?: string): string {
     finishJob({ endedAt: new Date().toISOString(), exitCode: code, signal: signal || null })
   })
   child.unref()
-  const runningNow = readBgJobs().filter((j) => bgState(j).state === "running")
+  const runningNow = readBgJobs().filter((j) => j.kind !== "advisor" && bgState(j).state === "running")
   if (runningNow.length > BG_MAX_PARALLEL) {
     if (job.pid) { try { process.kill(-Number(job.pid), "SIGKILL") } catch { /* ignore */ } }
     for (const f of [jobFile, logPath, exitFile]) { try { unlinkSync(f) } catch { /* ignore */ } }
     return `同时最多 ${BG_MAX_PARALLEL} 个后台任务/子代理，这次没排上。`
   }
   return `已派给后台子代理：${id}（模型 ${m}）\n完成时会自动叫你；随时用 bg_status({ id: "${id}" }) / bg_output({ id: "${id}" }) 看；不想等了用 bg_kill({ id: "${id}" })，看板「会话」里也能看和手动关闭。`
+}
+
+
+/** 一次性后台顾问：旗舰模型、无上下文/人格，只注册 memory 工具；跑完走 bg 通知 */
+function consultAdvisor(brief: string): string {
+  const text = String(brief || "").trim()
+  if (!text) return "要给顾问一个 brief（问题、背景、约束）。"
+  let m = String(config().advisor?.model || "").trim()
+  if (!m) return "还没配顾问模型。去看板「模型设置 → 顾问」选一个旗舰模型。"
+  if (localLockRaw()) {
+    const c = config().models
+    if (c.local && m === c.local) {
+      if (!c.cloud) return "本地保护模式开着，但没配在线模型，顾问跑不了。"
+      m = c.cloud
+    }
+  }
+  mkdirSync(BG_DIR, { recursive: true, mode: 0o700 })
+  const id = `bg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+  const logPath = join(BG_DIR, `${id}.log`)
+  const exitFile = join(BG_DIR, `${id}.exit`)
+  const jobFile = join(BG_DIR, `${id}.json`)
+  const system = "你是一个资深顾问。优先给出判断、方案和风险。只有 brief 明确写着「请直接修改/执行」时才动手；否则只读、只给建议，不要改文件或执行命令。"
+  const args = [
+    "-p", "--model", m, "--no-session", "--no-skills", "--no-prompt-templates", "--no-context-files",
+    "--no-extensions", "-e", SELF_PATH,
+    "--tools", "read,bash,edit,write,memory_search,memory_day,memory_timeline,patch",
+    "--system-prompt", system, text,
+  ]
+  const piBin = process.env.PI_BIN || "pi"
+  const cmd = [piBin, ...args].map(shqPath).join(" ")
+  const job = {
+    id, kind: "advisor", agent: "advisor",
+    label: `顾问：${text.replace(/\s+/g, " ").slice(0, 46)}`,
+    brief: text.slice(0, 6000), model: m,
+    notify: true, notified: false,
+    command: cmd.slice(0, 2000),
+    origin: heartbeatOwner(),
+    pid: 0, startedAt: new Date().toISOString(), endedAt: null, exitCode: null,
+    log: logPath, exit: exitFile, cwd: WORLD,
+  }
+  const finishJob = (patch: Record<string, any>) => {
+    try {
+      const cur = JSON.parse(readFileSync(jobFile, "utf8"))
+      atomicWrite(jobFile, JSON.stringify({ ...cur, ...patch }, null, 2))
+    } catch (e) { log(`advisor job update failed · ${String(e)}`) }
+  }
+  let child: any = null
+  let fd: number | undefined
+  try {
+    fd = openSync(logPath, "a", 0o600)
+    const runner = `(${cmd}); __bg_code=$?; printf '%s' "$__bg_code" > ${shqPath(exitFile)}`
+    child = spawn("/bin/bash", ["-c", runner], {
+      cwd: WORLD, detached: true,
+      stdio: ["ignore", fd, fd],
+      env: { ...process.env, LIFE_WORLD_DEPTH: String(DEPTH + 1), LIFE_WORLD_ROLE: "advisor", LIFE_WORLD_CHANNEL: "cli" },
+    })
+  } catch (e) {
+    return `顾问起不来：${String(e)}`
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd) } catch { /* ignore */ } }
+  }
+  job.pid = child.pid || 0
+  try {
+    atomicWrite(jobFile, JSON.stringify(job, null, 2))
+  } catch (e) {
+    if (child.pid) { try { process.kill(-Number(child.pid), "SIGKILL") } catch { /* ignore */ } }
+    return `顾问记录写不进去，已撤掉：${String(e)}`
+  }
+  child.on("error", (e: any) => {
+    log(`advisor spawn failed · ${String(e)}`)
+    try { appendFileSync(logPath, `spawn error: ${String(e)}\n`) } catch { /* ignore */ }
+    finishJob({ endedAt: new Date().toISOString(), exitCode: 1, signal: null })
+  })
+  child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
+    finishJob({ endedAt: new Date().toISOString(), exitCode: code, signal: signal || null })
+  })
+  child.unref()
+  return `顾问已开工：${id}（模型 ${m}）\n完成会通知你；用 bg_status({ id: "${id}" }) / bg_output({ id: "${id}" }) 看建议。`
 }
 
 // ———————— 定时器 ————————
@@ -3206,12 +3288,16 @@ async function tick(): Promise<void> {
       try {
         if (existsSync(BG_DIR)) {
           const cutoff = Date.now() - 7 * 86400_000
+          const runningBg = new Set(readBgJobs().filter((j) => bgState(j).state === "running").map((j) => j.id))
           for (const f of readdirSync(BG_DIR)) {
             try {
               const p = join(BG_DIR, f)
               const st = statSync(p)
               if (!st.isFile()) continue
-              if (st.mtimeMs < cutoff) { unlinkSync(p); continue }
+              // 运行中的 job（尤其顾问/子代理）不按 mtime 清，元数据删了就没法 bg_status/bg_kill；
+              // 但日志该截断还是要截，否则长跑顾问会把磁盘写满
+              const jobId = f.replace(/\.(json|log|exit)$/, "")
+              if (!runningBg.has(jobId) && st.mtimeMs < cutoff) { unlinkSync(p); continue }
               if (f.endsWith(".log") && st.size > 20 * 1024 * 1024) {
                 const keep = readTail(p, 1024 * 1024)
                 writeFileSync(p, `[日志超过 20MB，已截断，只保留最后 1MB]\n${keep}`, { mode: 0o600 })
@@ -3462,9 +3548,17 @@ async function tick(): Promise<void> {
             let delivered = false
             for (const [origin, jobs] of groups) {
               const allDelegate = jobs.every((j) => j.kind === "delegate")
+              const allAdvisor = jobs.every((j) => j.kind === "advisor")
               const failed = jobs.some((j) => j.state === "failed")
-              const title = allDelegate ? (failed ? "子代理失败" : "子代理完成") : (failed ? "后台任务失败" : "后台任务完成")
-              const text = `【${title}】\n${jobs.map(fmt).join("\n")}\n看输出用 bg_output({ id })；子代理也可以在看板「会话」里看/关。`
+              const title = allDelegate ? (failed ? "子代理失败" : "子代理完成")
+                : allAdvisor ? (failed ? "顾问失败" : "顾问完成")
+                : (failed ? "后台任务失败" : "后台任务完成")
+              const tail = allAdvisor
+                ? "看输出用 bg_output({ id })；需要停用 bg_kill({ id })。"
+                : allDelegate
+                  ? "看输出用 bg_output({ id })；子代理也可以在看板「会话」里看/关。"
+                  : "看输出用 bg_output({ id })；需要停用 bg_kill({ id })。"
+              const text = `【${title}】\n${jobs.map(fmt).join("\n")}\n${tail}`
               if (!deliverWake({ origin, reason: "后台任务完成" }, text, { context: true })) {
                 log(`bg notify send failed (${origin}), retry next tick`)
                 continue
@@ -4753,6 +4847,152 @@ async function auxPerceiveModel(): Promise<{ id: string; url: string; headers: R
   return { id: ref.id, url: `${base}/chat/completions`, headers: { "Content-Type": "application/json", ...auth.headers } }
 }
 
+function registerMemoryTools(pi: ExtensionAPI): void {
+  addTool(pi, {
+    name: "memory_search",
+    label: "Memory search",
+    description: "翻以前的记忆：对话原文、日记、房间笔记。支持时间范围、角色、前后文。",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string" }, from: { type: "string" }, to: { type: "string" },
+        role: { type: "string", enum: ["any", "user", "assistant"] },
+        scope: { type: "string", enum: ["chat", "diary", "notes", "all"] },
+        limit: { type: "number" }, context: { type: "number" },
+      },
+      required: ["query"],
+    },
+    async execute(_id: string, params: any) {
+      if (JUDGE || CHANNEL === "group") return ok("这个会话不能翻记忆。")
+      const query = String(params.query || "").trim()
+      if (!query) return ok("要搜什么？")
+      const limit = Math.max(1, Math.min(30, Number(params.limit) || 8))
+      const ctxNum = Number(params.context)
+      const context = Number.isFinite(ctxNum) ? Math.max(0, Math.min(3, ctxNum)) : 1
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(params.from || "")) ? String(params.from) : undefined
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(params.to || "")) ? String(params.to) : undefined
+      const role = params.role === "user" || params.role === "assistant" ? params.role : "any"
+      const scope = ["chat", "diary", "notes", "all"].includes(String(params.scope)) ? String(params.scope) : "chat"
+      const out: string[] = []
+      if (scope === "chat" || scope === "all") {
+        const lines = await searchChat(query, from, to, role, limit, context)
+        if (lines.length) out.push("—— 对话 ——", ...lines)
+      }
+      if (scope === "diary" || scope === "all") {
+        const lines = searchFiles([DIARY_DIR], query, limit)
+        if (lines.length) out.push("—— 日记 ——", ...lines)
+      }
+      if (scope === "notes" || scope === "all") {
+        const lines = searchFiles([ROOM_DIR], query, limit)
+        if (lines.length) out.push("—— 房间笔记 ——", ...lines)
+      }
+      return ok(out.length ? out.join("\n") : `没有找到「${query}」。`)
+    },
+  })
+
+  addTool(pi, {
+    name: "memory_day",
+    label: "Memory day",
+    description: "回看某一天的对话和日记（YYYY-MM-DD）。",
+    parameters: { type: "object", properties: { date: { type: "string" }, max_chars: { type: "number" } }, required: ["date"] },
+    async execute(_id: string, params: any) {
+      if (JUDGE || CHANNEL === "group") return ok("这个会话不能翻记忆。")
+      const date = String(params.date || "")
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return ok("日期要写成 YYYY-MM-DD。")
+      const maxChars = Math.max(500, Math.min(30_000, Number(params.max_chars) || 6000))
+      const records = recordsOnDay(date)
+      const diary = readText(join(DIARY_DIR, `${date}.md`))
+      if (!records.length && !diary) return ok(`${date} 没有对话，也没有日记。`)
+      const parts = [`【${date}】对话 ${records.length} 句`]
+      let total = 0
+      for (const r of records) {
+        const line = `[${shortStamp(r.t)}] ${recordWho(r)}：${r.text}`
+        if (total + line.length > maxChars) { parts.push("（后面还有，超出字数上限）"); break }
+        parts.push(line); total += line.length
+      }
+      if (diary) parts.push("—— 日记 ——", diary.slice(0, Math.max(0, maxChars - total)))
+      return ok(parts.join("\n"))
+    },
+  })
+
+  addTool(pi, {
+    name: "memory_timeline",
+    label: "Memory timeline",
+    description: "看一段时间每天聊了多少、开头说了什么。默认最近 7 天。",
+    parameters: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } } },
+    async execute(_id: string, params: any) {
+      if (JUDGE || CHANNEL === "group") return ok("这个会话不能翻记忆。")
+      const today = dayOf()
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(params.from || "")) ? String(params.from) : dayOf(new Date(Date.now() - 6 * 86_400_000))
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(params.to || "")) ? String(params.to) : today
+      if (from > to) return ok("起始日期比结束日期还晚。")
+      // 逐日循环必须有上限，否则 0000→9999 能把主进程卡死
+      const spanDays = Math.round((Date.parse(`${to}T00:00:00`) - Date.parse(`${from}T00:00:00`)) / 86_400_000)
+      if (!Number.isFinite(spanDays) || spanDays > 366) return ok("时间跨度最多一年；要看更久请分段查。")
+      const records = recordsInRange(from, to)
+      const byDay = new Map<string, Record_[]>()
+      for (const r of records) {
+        const d = dayOf(new Date(r.t))
+        const list = byDay.get(d)
+        if (list) list.push(r); else byDay.set(d, [r])
+      }
+      const lines: string[] = []
+      const cursor = new Date(`${from}T00:00:00`)
+      while (dayOf(cursor) <= to) {
+        const day = dayOf(cursor)
+        const dayRecords = byDay.get(day) || []
+        const first = dayRecords.find((r) => r.role === "user")
+        const title = diaryTitle(day)
+        const bits = [dayRecords.length ? `${dayRecords.length} 句` : "没有对话"]
+        if (title) bits.push(`《${title}》`)
+        if (first) bits.push(`开头：${first.text.slice(0, 60).replace(/\s+/g, " ")}`)
+        lines.push(`- ${day} · ${bits.join(" · ")}`)
+        cursor.setDate(cursor.getDate() + 1)
+      }
+      return ok(lines.join("\n"))
+    },
+  })
+
+}
+
+function registerPatchTool(pi: ExtensionAPI): void {
+  addTool(pi, {
+    name: "patch",
+    label: "Patch",
+    description: "行级哈希编辑：改代码不用抄原文。两步——先 patch({ path: \"src/foo.ts\" }) 拿到带行号和 [路径#tag] 的快照；再用 patch({ text: \"[src/foo.ts#abc123]\\nSWAP 3.=5:\\n+新内容\" }) 应用。操作：SWAP A.=B: 换行、DEL A.=B 删行（不带冒号）、INS.PRE A: / INS.POST A: / INS.HEAD: / INS.TAIL: 插行，正文行以 + 开头。tag 是文件内容短哈希，对不上（文件被改过）会拒绝并让你重新取快照；重叠/越界/格式错整份拒绝；多文件不保证一起成功。",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "要看快照的文件（相对会话工作目录）" },
+        text: { type: "string", description: "带 [路径#tag] 头的补丁正文；留空则只返回快照" },
+      },
+    },
+    async execute(_id: string, params: any, _signal: any, _onUpdate: any, ctx: any) {
+      const rel = String(params?.path || "").trim()
+      // 只去掉首尾空行，别剥正文最后一行的行尾空格
+      const text = String(params?.text || "").replace(/^\s*\n+/, "").replace(/\n+[ \t]*$/, "")
+      if (!text.trim()) {
+        if (!rel) return ok('用法：patch({ path: "src/foo.ts" }) 看快照；或 patch({ text: "[src/foo.ts#abc123]\\nSWAP 3.=5:\\n+新内容" }) 应用修改。')
+        try { return ok(patchSnapshot(rel, ctx)) } catch (e) { return ok(String((e as Error)?.message || e)) }
+      }
+      const parsed = patchParse(text)
+      if (parsed.errors.length) return ok(`补丁没应用，有格式问题：\n${parsed.errors.join("\n")}\n${PATCH_HELP}`)
+      if (!parsed.sections.length) return ok(`没识别到 [路径#tag] 头。先 patch({ path }) 拿快照，再按格式写补丁。${PATCH_HELP}`)
+      const out: string[] = []
+      let failed = false
+      for (const sec of parsed.sections) {
+        try {
+          const r = patchApplyOne(sec.rel, sec.tag, sec.ops, ctx)
+          if (!r.ok) failed = true
+          out.push(r.msg)
+        } catch (e) { failed = true; out.push(`${sec.rel}：应用失败——${String((e as Error)?.message || e)}`) }
+      }
+      return ok(`${out.join("\n")}${failed ? "\n（有文件没改成功，按上面的原因重试）" : ""}`)
+    },
+  })
+
+}
+
 export default function (pi: ExtensionAPI) {
   // 网关会话的运行时白名单：必须注册在 world.enabled 早退之前，否则扩展被停用时这道防线就没了
   if (ROLE === "api") {
@@ -4764,6 +5004,13 @@ export default function (pi: ExtensionAPI) {
   }
   piRef = pi
   if (JUDGE) return // 判官：不注入、不注册工具
+  // 顾问：只要 memory 工具，不要人格/身份/状态/定时器注入
+  if (ROLE === "advisor") {
+    ensureDirs()
+    registerMemoryTools(pi)
+    registerPatchTool(pi)
+    return
+  }
   if (!config().world.enabled) { log("life-world disabled · world.enabled=false"); return }
   rotateLog(LOG_FILE)
   ensureDirs()
@@ -5692,7 +5939,7 @@ export default function (pi: ExtensionAPI) {
       if (!command) return ok("没给命令。")
       mkdirSync(BG_DIR, { recursive: true, mode: 0o700 })
       // 用 bgState 而不是 bgAlive：已结束的进程可能留下僵尸或被复用，会一直占名额
-      const running = readBgJobs().filter((j) => bgState(j).state === "running")
+      const running = readBgJobs().filter((j) => j.kind !== "advisor" && bgState(j).state === "running")
       if (running.length >= BG_MAX_PARALLEL) {
         return ok(`同时最多 ${BG_MAX_PARALLEL} 个后台任务，现在有 ${running.length} 个在跑：\n${running.map((j) => `- ${j.id} ${j.label || String(j.command).slice(0, 40)}`).join("\n")}`)
       }
@@ -5749,7 +5996,7 @@ export default function (pi: ExtensionAPI) {
       })
       child.unref()
       // 跨进程（home + qq）可能同时通过检查，起完再复核一次
-      const runningNow = readBgJobs().filter((j) => bgState(j).state === "running")
+      const runningNow = readBgJobs().filter((j) => j.kind !== "advisor" && bgState(j).state === "running")
       if (runningNow.length > BG_MAX_PARALLEL) {
         if (job.pid) { try { process.kill(-Number(job.pid), "SIGKILL") } catch { /* ignore */ } }
         for (const f of [jobFile, logPath, exitFile]) { try { unlinkSync(f) } catch { /* ignore */ } }
@@ -6630,41 +6877,7 @@ export default function (pi: ExtensionAPI) {
       : op.kind === "head" ? "INS.HEAD" : "INS.TAIL").join("；")
     return { ok: true, msg: `${rel}：${summary}。新 tag ${patchTagOf(next)}（${arr.length} 行）${mixedNewlines ? "（原来是混合换行，已统一为 LF）" : ""}` }
   }
-  addTool(pi, {
-    name: "patch",
-    label: "Patch",
-    description: "行级哈希编辑：改代码不用抄原文。两步——先 patch({ path: \"src/foo.ts\" }) 拿到带行号和 [路径#tag] 的快照；再用 patch({ text: \"[src/foo.ts#abc123]\\nSWAP 3.=5:\\n+新内容\" }) 应用。操作：SWAP A.=B: 换行、DEL A.=B 删行（不带冒号）、INS.PRE A: / INS.POST A: / INS.HEAD: / INS.TAIL: 插行，正文行以 + 开头。tag 是文件内容短哈希，对不上（文件被改过）会拒绝并让你重新取快照；重叠/越界/格式错整份拒绝；多文件不保证一起成功。",
-    parameters: {
-      type: "object",
-      properties: {
-        path: { type: "string", description: "要看快照的文件（相对会话工作目录）" },
-        text: { type: "string", description: "带 [路径#tag] 头的补丁正文；留空则只返回快照" },
-      },
-    },
-    async execute(_id: string, params: any, _signal: any, _onUpdate: any, ctx: any) {
-      const rel = String(params?.path || "").trim()
-      // 只去掉首尾空行，别剥正文最后一行的行尾空格
-      const text = String(params?.text || "").replace(/^\s*\n+/, "").replace(/\n+[ \t]*$/, "")
-      if (!text.trim()) {
-        if (!rel) return ok('用法：patch({ path: "src/foo.ts" }) 看快照；或 patch({ text: "[src/foo.ts#abc123]\\nSWAP 3.=5:\\n+新内容" }) 应用修改。')
-        try { return ok(patchSnapshot(rel, ctx)) } catch (e) { return ok(String((e as Error)?.message || e)) }
-      }
-      const parsed = patchParse(text)
-      if (parsed.errors.length) return ok(`补丁没应用，有格式问题：\n${parsed.errors.join("\n")}\n${PATCH_HELP}`)
-      if (!parsed.sections.length) return ok(`没识别到 [路径#tag] 头。先 patch({ path }) 拿快照，再按格式写补丁。${PATCH_HELP}`)
-      const out: string[] = []
-      let failed = false
-      for (const sec of parsed.sections) {
-        try {
-          const r = patchApplyOne(sec.rel, sec.tag, sec.ops, ctx)
-          if (!r.ok) failed = true
-          out.push(r.msg)
-        } catch (e) { failed = true; out.push(`${sec.rel}：应用失败——${String((e as Error)?.message || e)}`) }
-      }
-      return ok(`${out.join("\n")}${failed ? "\n（有文件没改成功，按上面的原因重试）" : ""}`)
-    },
-  })
-
+  registerPatchTool(pi)
   addTool(pi, {
     name: "weather",
     label: "Weather",
@@ -7125,111 +7338,7 @@ export default function (pi: ExtensionAPI) {
     })
   }
 
-  addTool(pi, {
-    name: "memory_search",
-    label: "Memory search",
-    description: "翻以前的记忆：对话原文、日记、房间笔记。支持时间范围、角色、前后文。",
-    parameters: {
-      type: "object",
-      properties: {
-        query: { type: "string" }, from: { type: "string" }, to: { type: "string" },
-        role: { type: "string", enum: ["any", "user", "assistant"] },
-        scope: { type: "string", enum: ["chat", "diary", "notes", "all"] },
-        limit: { type: "number" }, context: { type: "number" },
-      },
-      required: ["query"],
-    },
-    async execute(_id: string, params: any) {
-      if (JUDGE || CHANNEL === "group") return ok("这个会话不能翻记忆。")
-      const query = String(params.query || "").trim()
-      if (!query) return ok("要搜什么？")
-      const limit = Math.max(1, Math.min(30, Number(params.limit) || 8))
-      const ctxNum = Number(params.context)
-      const context = Number.isFinite(ctxNum) ? Math.max(0, Math.min(3, ctxNum)) : 1
-      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(params.from || "")) ? String(params.from) : undefined
-      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(params.to || "")) ? String(params.to) : undefined
-      const role = params.role === "user" || params.role === "assistant" ? params.role : "any"
-      const scope = ["chat", "diary", "notes", "all"].includes(String(params.scope)) ? String(params.scope) : "chat"
-      const out: string[] = []
-      if (scope === "chat" || scope === "all") {
-        const lines = await searchChat(query, from, to, role, limit, context)
-        if (lines.length) out.push("—— 对话 ——", ...lines)
-      }
-      if (scope === "diary" || scope === "all") {
-        const lines = searchFiles([DIARY_DIR], query, limit)
-        if (lines.length) out.push("—— 日记 ——", ...lines)
-      }
-      if (scope === "notes" || scope === "all") {
-        const lines = searchFiles([ROOM_DIR], query, limit)
-        if (lines.length) out.push("—— 房间笔记 ——", ...lines)
-      }
-      return ok(out.length ? out.join("\n") : `没有找到「${query}」。`)
-    },
-  })
-
-  addTool(pi, {
-    name: "memory_day",
-    label: "Memory day",
-    description: "回看某一天的对话和日记（YYYY-MM-DD）。",
-    parameters: { type: "object", properties: { date: { type: "string" }, max_chars: { type: "number" } }, required: ["date"] },
-    async execute(_id: string, params: any) {
-      if (JUDGE || CHANNEL === "group") return ok("这个会话不能翻记忆。")
-      const date = String(params.date || "")
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return ok("日期要写成 YYYY-MM-DD。")
-      const maxChars = Math.max(500, Math.min(30_000, Number(params.max_chars) || 6000))
-      const records = recordsOnDay(date)
-      const diary = readText(join(DIARY_DIR, `${date}.md`))
-      if (!records.length && !diary) return ok(`${date} 没有对话，也没有日记。`)
-      const parts = [`【${date}】对话 ${records.length} 句`]
-      let total = 0
-      for (const r of records) {
-        const line = `[${shortStamp(r.t)}] ${recordWho(r)}：${r.text}`
-        if (total + line.length > maxChars) { parts.push("（后面还有，超出字数上限）"); break }
-        parts.push(line); total += line.length
-      }
-      if (diary) parts.push("—— 日记 ——", diary.slice(0, Math.max(0, maxChars - total)))
-      return ok(parts.join("\n"))
-    },
-  })
-
-  addTool(pi, {
-    name: "memory_timeline",
-    label: "Memory timeline",
-    description: "看一段时间每天聊了多少、开头说了什么。默认最近 7 天。",
-    parameters: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } } },
-    async execute(_id: string, params: any) {
-      if (JUDGE || CHANNEL === "group") return ok("这个会话不能翻记忆。")
-      const today = dayOf()
-      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(params.from || "")) ? String(params.from) : dayOf(new Date(Date.now() - 6 * 86_400_000))
-      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(params.to || "")) ? String(params.to) : today
-      if (from > to) return ok("起始日期比结束日期还晚。")
-      // 逐日循环必须有上限，否则 0000→9999 能把主进程卡死
-      const spanDays = Math.round((Date.parse(`${to}T00:00:00`) - Date.parse(`${from}T00:00:00`)) / 86_400_000)
-      if (!Number.isFinite(spanDays) || spanDays > 366) return ok("时间跨度最多一年；要看更久请分段查。")
-      const records = recordsInRange(from, to)
-      const byDay = new Map<string, Record_[]>()
-      for (const r of records) {
-        const d = dayOf(new Date(r.t))
-        const list = byDay.get(d)
-        if (list) list.push(r); else byDay.set(d, [r])
-      }
-      const lines: string[] = []
-      const cursor = new Date(`${from}T00:00:00`)
-      while (dayOf(cursor) <= to) {
-        const day = dayOf(cursor)
-        const dayRecords = byDay.get(day) || []
-        const first = dayRecords.find((r) => r.role === "user")
-        const title = diaryTitle(day)
-        const bits = [dayRecords.length ? `${dayRecords.length} 句` : "没有对话"]
-        if (title) bits.push(`《${title}》`)
-        if (first) bits.push(`开头：${first.text.slice(0, 60).replace(/\s+/g, " ")}`)
-        lines.push(`- ${day} · ${bits.join(" · ")}`)
-        cursor.setDate(cursor.getDate() + 1)
-      }
-      return ok(lines.join("\n"))
-    },
-  })
-
+  registerMemoryTools(pi)
   addTool(pi, {
     name: "delegate",
     label: "Delegate subagent",
@@ -7239,6 +7348,23 @@ export default function (pi: ExtensionAPI) {
       if (JUDGE || CHANNEL === "group") return ok("这个会话不能用子代理。")
       const text = delegate(String(params.task || ""), params.model ? String(params.model) : undefined)
       return ok(text)
+    },
+  })
+
+  addTool(pi, {
+    name: "consult_advisor",
+    label: "Consult advisor",
+    description: "把复杂问题交给一次性后台顾问：旗舰模型、无上下文/无人格，可以查 memory，也可以读代码/用哈希 patch；默认只给建议。要顾问直接修改/执行，brief 里必须明确写「请直接修改/执行」，否则不要让它动手。立刻返回，不占当前这一轮；完成会通知你，用 bg_status/bg_output 看建议。顾问看不到会话，brief 要写全问题、背景和约束。日常闲聊不要用。",
+    parameters: {
+      type: "object",
+      properties: {
+        brief: { type: "string", description: "完整的问题、背景、已知信息、约束；顾问看不到当前会话" },
+      },
+      required: ["brief"],
+    },
+    async execute(_id: string, params: any) {
+      if (JUDGE || CHANNEL === "group") return ok("这个会话不能用顾问。")
+      return ok(consultAdvisor(String(params.brief || "")))
     },
   })
 

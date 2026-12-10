@@ -50,6 +50,11 @@ try {
   good("看板会话：模型正确", row?.model === "basalt/qwen4-35b-a3b", JSON.stringify(row))
   good("看板会话：思考档位透传", row?.thinking === "high", JSON.stringify(row))
   good("看板会话：支持标记透传", row?.thinkingSupported === true, JSON.stringify(row))
+  const saved = await (await fetch(`http://127.0.0.1:${port}/api/models`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ advisor: "flagship/model" }),
+  })).json()
+  const after = await (await fetch(`http://127.0.0.1:${port}/api/overview`)).json()
+  good("看板：顾问配置能保存/返回", saved.ok === true && after.advisor?.model === "flagship/model", JSON.stringify(after.advisor))
   const home = (await (await fetch(`http://127.0.0.1:${port}/api/overview`)).json()).sessions?.find((s) => s.roleKey === "home")
   good("看板会话：不支持 reasoning 透传 false", home?.thinkingSupported === false && home?.thinking === "", JSON.stringify(home))
   // 扩展源码断言：防止字段名/取值逻辑被改掉，而数据链路测试仍然绿

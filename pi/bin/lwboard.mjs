@@ -761,6 +761,7 @@ const server = http.createServer(async (req, res) => {
         subagents: subagents(),
         models: c.models || {},
         subagent: c.subagent || {},
+        advisor: c.advisor || {},
         modelMode: readJson(join(ROOT, "model-mode.json"), null),
         mood: (() => {
           try {
@@ -1054,6 +1055,10 @@ const server = http.createServer(async (req, res) => {
         cfg.subagent = cfg.subagent || {}
         cfg.subagent.model = data.subagent.trim()
       }
+      if (typeof data.advisor === "string") {
+        cfg.advisor = cfg.advisor && typeof cfg.advisor === "object" && !Array.isArray(cfg.advisor) ? cfg.advisor : {}
+        cfg.advisor.model = data.advisor.trim()
+      }
       if (typeof data.multimodal === "string") {
         cfg.multimodal = cfg.multimodal || {}
         cfg.multimodal.model = data.multimodal.trim()
@@ -1081,6 +1086,7 @@ const server = http.createServer(async (req, res) => {
         msg: modelChanged ? "已保存；常驻会话重启后使用新模型" : "已保存",
         models: { local: cfg.models.local, cloud: cfg.models.cloud, thinking: cfg.models.thinking || {} },
         subagent: cfg.subagent || {},
+        advisor: cfg.advisor || {},
         multimodal: cfg.multimodal || {},
       })
     }
