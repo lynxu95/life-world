@@ -29,7 +29,8 @@
   --bad:#f5828f; --bad-soft:rgba(245,130,143,.14);
   --radius-xl:22px; --radius:16px; --radius-sm:10px;
   --shadow:0 30px 70px rgba(0,0,0,.4); --shadow-soft:0 10px 34px rgba(0,0,0,.18);
-  --aurora-1:rgba(80,200,190,.11); --aurora-2:rgba(120,100,220,.12); --aurora-3:rgba(233,185,123,.055);
+  --aurora-1:rgba(60,210,195,.2); --aurora-2:rgba(130,100,255,.2); --aurora-3:rgba(238,176,104,.11); --aurora-4:rgba(64,128,255,.14);
+  --grid-line:rgba(164,192,222,.045);
   --glow-1:rgba(141,232,216,.24); --glow-2:rgba(233,185,123,.18); --glow-3:rgba(140,120,235,.18);
   --cursor-glow:rgba(141,232,216,.085); --noise-opacity:.045;
   --chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%238594a6' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -49,7 +50,8 @@
     --warn:#a56915; --warn-soft:rgba(165,105,21,.11);
     --bad:#b8384b; --bad-soft:rgba(184,56,75,.1);
     --shadow:0 28px 64px rgba(35,60,85,.14); --shadow-soft:0 8px 26px rgba(35,60,85,.08);
-    --aurora-1:rgba(15,128,117,.08); --aurora-2:rgba(101,82,196,.07); --aurora-3:rgba(162,102,34,.05);
+    --aurora-1:rgba(15,128,117,.13); --aurora-2:rgba(101,82,196,.12); --aurora-3:rgba(162,102,34,.08); --aurora-4:rgba(40,110,210,.07);
+    --grid-line:rgba(25,55,82,.055);
     --glow-1:rgba(15,128,117,.16); --glow-2:rgba(162,102,34,.12); --glow-3:rgba(101,82,196,.12);
     --cursor-glow:rgba(15,128,117,.06); --noise-opacity:.028;
     --chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%235e6f81' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -69,7 +71,8 @@
   --warn:#a56915; --warn-soft:rgba(165,105,21,.11);
   --bad:#b8384b; --bad-soft:rgba(184,56,75,.1);
   --shadow:0 28px 64px rgba(35,60,85,.14); --shadow-soft:0 8px 26px rgba(35,60,85,.08);
-  --aurora-1:rgba(15,128,117,.08); --aurora-2:rgba(101,82,196,.07); --aurora-3:rgba(162,102,34,.05);
+  --aurora-1:rgba(15,128,117,.13); --aurora-2:rgba(101,82,196,.12); --aurora-3:rgba(162,102,34,.08); --aurora-4:rgba(40,110,210,.07);
+  --grid-line:rgba(25,55,82,.055);
   --glow-1:rgba(15,128,117,.16); --glow-2:rgba(162,102,34,.12); --glow-3:rgba(101,82,196,.12);
   --cursor-glow:rgba(15,128,117,.06); --noise-opacity:.028;
   --chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%235e6f81' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -80,7 +83,10 @@
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{
-  margin:0;background:var(--bg);color:var(--fg);
+  margin:0;color:var(--fg);
+  background-color:var(--bg);
+  background-image:linear-gradient(165deg,var(--bg) 0%,var(--bg-2) 52%,var(--bg) 100%);
+  background-attachment:fixed;
   font-family:var(--sans);font-size:14px;line-height:1.55;
   min-height:100vh;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
   overflow-x:hidden;
@@ -89,10 +95,13 @@ body{
 body::before{
   content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
   background:
-    radial-gradient(1100px 700px at 6% -12%,var(--aurora-1),transparent 62%),
-    radial-gradient(920px 620px at 98% -8%,var(--aurora-2),transparent 66%),
-    radial-gradient(1000px 760px at 68% 112%,var(--aurora-3),transparent 68%),
-    linear-gradient(180deg,var(--bg),var(--bg-2));
+    radial-gradient(1300px 820px at 4% -14%,var(--aurora-1),transparent 62%),
+    radial-gradient(1100px 760px at 98% -10%,var(--aurora-2),transparent 64%),
+    radial-gradient(1200px 860px at 74% 114%,var(--aurora-3),transparent 66%),
+    radial-gradient(900px 720px at 10% 112%,var(--aurora-4),transparent 66%),
+    linear-gradient(var(--grid-line) 1px,transparent 1px),
+    linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);
+  background-size:auto,auto,auto,auto,72px 72px,72px 72px;
 }
 *{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 ::-webkit-scrollbar{width:8px;height:8px}
@@ -106,7 +115,10 @@ body::before{
   display:flex;flex-direction:column;gap:24px;
   padding:calc(30px + env(safe-area-inset-top)) 20px 24px;
   border-right:1px solid var(--line);
-  background:linear-gradient(180deg,color-mix(in oklab,var(--panel-solid) 72%,transparent),transparent 76%);
+  background:
+    linear-gradient(180deg,color-mix(in oklab,var(--panel-solid) 76%,transparent),color-mix(in oklab,var(--panel-solid) 28%,transparent) 62%,transparent 76%),
+    radial-gradient(420px 320px at 0% 0%,color-mix(in oklab,var(--accent) 10%,transparent),transparent 68%);
+  box-shadow:inset -1px 0 0 var(--accent-soft),10px 0 44px -36px var(--glow-1);
   backdrop-filter:blur(18px);
   overflow:auto;
 }
@@ -155,8 +167,8 @@ body::before{
 #update-btn,#theme{flex:1;font-size:11.5px;padding:7px 8px;border-radius:9px;background:transparent;color:var(--muted)}
 #update-btn:hover,#theme:hover{color:var(--accent-strong);border-color:color-mix(in oklab,var(--accent) 45%,var(--line));background:var(--accent-soft)}
 
-.stage{min-width:0;padding:34px clamp(20px,3.2vw,48px) calc(76px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:20px}
-.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;padding:4px 2px 0}
+.stage{min-width:0;overflow-x:clip;padding:34px clamp(20px,3.2vw,48px) calc(76px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:20px}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;padding:4px 2px 0;margin-bottom:clamp(24px,3vw,36px)}
 .page-head h1{font-family:var(--serif);font-weight:600;font-size:clamp(30px,3.4vw,42px);line-height:1.05;letter-spacing:.08em;margin:0;text-wrap:balance}
 .page-meta{display:flex;align-items:center;gap:11px;color:var(--muted);font-family:var(--mono);font-size:11.5px;padding-bottom:6px;white-space:nowrap}
 .page-meta .js-clock{font-size:14px;color:var(--fg-2);letter-spacing:.04em;font-variant-numeric:tabular-nums}
@@ -381,7 +393,8 @@ section.now{
 .health-item.warn .dot2{background:var(--warn);box-shadow:0 0 8px var(--warn-soft)}
 
 /* —— 扩展功能 —— */
-#tab-ext .dash.single > main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+#tab-ext .dash.single > main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:stretch}
+#tab-ext .dash.single > main > section{height:100%}
 #tab-ext .dash.single > main > section:nth-child(3),
 #tab-ext .dash.single > main > section:nth-child(4){grid-column:1 / -1}
 #tab-ext .hint,#tab-ext .muted,#tab-ext .field input{font-size:12px}
@@ -440,10 +453,10 @@ section.now{
 .sub-group:first-child{margin-top:0}
 .sub-group::after{content:"";flex:1;height:1px;background:var(--line)}
 .sub-card.beat .sub-head b{color:var(--accent-strong)}
-.sub-card.beat.live{border-color:var(--bad);animation:beatGlow 2.2s ease-in-out infinite}
-.sub-card.beat.live .sub-head b{color:var(--bad);animation:beatBreathe 2.2s ease-in-out infinite}
+.sub-card.beat.live{border-color:var(--bad);animation:beatGlow 2.5s ease-in-out infinite}
+.sub-card.beat.live .sub-head b{color:var(--bad);animation:beatBreathe 2.5s ease-in-out infinite}
 .sub-card.beat.live .sub-state{color:var(--bad);display:inline-flex;align-items:center;gap:5px}
-.sub-card.beat.live .sub-state::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--bad);animation:beatBreathe 2.2s ease-in-out infinite}
+.sub-card.beat.live .sub-state::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--bad);animation:beatBreathe 2.5s ease-in-out infinite}
 @keyframes beatGlow{0%,100%{box-shadow:0 0 0 1px var(--bad-soft),0 0 8px var(--bad-soft)}50%{box-shadow:0 0 0 1px var(--bad),0 0 16px var(--bad-soft)}}
 @keyframes beatBreathe{0%,100%{opacity:.62}50%{opacity:1}}
 .sub-card.ended .sub-head b{color:var(--muted);font-weight:500}
@@ -544,7 +557,11 @@ pre.log{margin:0;overflow:auto;border:1px solid var(--line);border-radius:12px;p
 #tab-memory #star-shell.is-full #graph{height:100%!important}
 
 /* —— 印象墙 —— */
-.imp-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(270px,1fr))}
+.imp-grid{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr))}
+@media (max-width:1000px){.imp-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (max-width:900px){.imp-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:620px){.imp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:420px){.imp-grid{grid-template-columns:minmax(0,1fr)}}
 .imp-group{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-size:10.5px;letter-spacing:.16em;color:var(--faint);margin:10px 0 2px}
 .imp-group::after{content:"";flex:1;height:1px;background:var(--line)}
 .imp-group:first-child{margin-top:0}
@@ -663,7 +680,7 @@ section.now::after{content:"";position:absolute;left:-100px;bottom:-150px;width:
 .card{border-radius:18px 18px 18px 8px;background:radial-gradient(220px 140px at 100% 0%,var(--accent-soft),transparent 70%),var(--panel-soft);transition:border-color .25s,background .25s,transform .25s,box-shadow .25s}
 .card:hover{transform:translateY(-2px);border-color:color-mix(in oklab,var(--accent) 38%,var(--line));box-shadow:0 18px 40px -24px var(--glow-1)}
 .card:has(.busy-line){box-shadow:0 0 0 1px color-mix(in oklab,var(--warn) 26%,transparent),0 18px 44px -26px var(--warn)}
-.card:has(.busy-line)::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:linear-gradient(110deg,transparent 26%,color-mix(in oklab,var(--warn) 13%,transparent) 48%,transparent 72%);background-size:220% 100%;animation:cardSheen 3.6s linear infinite}
+.card:has(.busy-line)::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:linear-gradient(110deg,transparent 26%,color-mix(in oklab,var(--warn) 13%,transparent) 48%,transparent 72%);background-size:220% 100%;animation:cardSheen 5s linear infinite}
 @keyframes cardSheen{from{background-position:120% 0}to{background-position:-120% 0}}
 .imp-card{border-radius:18px 18px 18px 8px;transition:border-color .25s,background .25s,transform .25s,box-shadow .25s}
 .imp-card:hover{transform:translateY(-2px);box-shadow:0 18px 42px -28px var(--glow-2)}
@@ -672,7 +689,7 @@ section.now::after{content:"";position:absolute;left:-100px;bottom:-150px;width:
 .sub-card:hover{transform:translateY(-1px);border-color:var(--line-strong);box-shadow:0 12px 30px -22px var(--glow-1)}
 .sub-card.beat.live{box-shadow:0 0 0 1px var(--bad-soft),0 0 22px -6px var(--bad-soft)}
 .sa-row{transition:background .2s,box-shadow .2s}
-.sa-row.running{box-shadow:0 8px 26px -20px var(--violet);animation:runningGlow 2.8s ease-in-out infinite}
+.sa-row.running{box-shadow:0 8px 26px -20px var(--violet);animation:runningGlow 5s ease-in-out infinite}
 @keyframes runningGlow{0%,100%{box-shadow:0 8px 26px -22px var(--violet)}50%{box-shadow:0 8px 30px -12px var(--violet)}}
 
 /* 指标与按钮 */
@@ -727,9 +744,119 @@ select:hover,input[type=text]:hover,input[type=number]:hover,input[type=password
 .brain-detail{background:linear-gradient(180deg,rgba(7,10,17,.35),rgba(7,10,17,.65))}
 .health-item{transition:border-color .2s,background .2s,box-shadow .2s}
 .health-item:hover{border-color:var(--line-strong);background:var(--panel-2);box-shadow:0 10px 24px -20px var(--glow-1)}
-.health-item.ok .dot2{animation:breatheGlow 4s ease-in-out infinite}
-.health-item.bad .dot2{animation:busyPulse 1.2s ease-in-out infinite}
+.health-item.ok .dot2{animation:breatheGlow 5s ease-in-out infinite}
+.health-item.bad .dot2{animation:badPulse 5s ease-in-out infinite}
+@keyframes badPulse{0%,100%{opacity:.5}50%{opacity:1}}
 .update-bar{box-shadow:0 16px 44px -28px var(--glow-1)}
+
+/* —— 模块专属动效与造型 —— */
+section:not(.now){--panel-tint:color-mix(in oklab,var(--accent) 10%,transparent)}
+.dash>main>section:nth-child(3n+2),
+.dash>aside>section:nth-child(3n+1),
+.row-2>section:nth-child(1){--panel-tint:color-mix(in oklab,var(--brass) 11%,transparent)}
+.dash>main>section:nth-child(3n),
+.dash>aside>section:nth-child(3n+2),
+.row-2>section:nth-child(2){--panel-tint:color-mix(in oklab,var(--violet) 11%,transparent)}
+section:not(.now)::before{
+  left:0;right:0;height:1px;opacity:.75;
+  background:linear-gradient(90deg,transparent 0%,color-mix(in oklab,var(--accent) 70%,transparent) 18%,transparent 36%,transparent 62%,color-mix(in oklab,var(--brass) 65%,transparent) 80%,transparent 100%);
+  background-size:220% 100%;
+  animation:lineFlow 9s linear infinite;
+}
+@keyframes lineFlow{from{background-position:200% 0}to{background-position:-200% 0}}
+section:not(.now)::after{
+  content:"";position:absolute;right:-40px;top:-30px;width:240px;height:240px;border-radius:50%;
+  background:radial-gradient(circle,var(--panel-tint),transparent 68%);
+  pointer-events:none;z-index:-1;
+  animation:panelOrb 13s ease-in-out infinite alternate;
+}
+@keyframes panelOrb{0%{transform:translate3d(0,0,0) scale(.9);opacity:.55}100%{transform:translate3d(-36px,28px,0) scale(1.16);opacity:1}}
+.sec-head h2::before{animation:h2Dot 3.2s ease-in-out infinite}
+@keyframes h2Dot{0%,100%{opacity:.55;box-shadow:0 0 4px var(--accent-soft)}50%{opacity:1;box-shadow:0 0 14px var(--accent)}}
+
+/* 区域切角 */
+section{border-radius:26px;isolation:isolate}
+section.now{border-radius:32px 32px 32px 12px}
+.sched-summary{border-radius:30px 12px 30px 30px}
+.star{border-radius:30px 30px 12px 12px}
+.log-wrap{border-radius:26px 26px 12px 12px}
+.rail>section{border-radius:20px 20px 20px 8px}
+.rail>section:nth-child(even){border-radius:20px 20px 8px 20px}
+#tab-ext .dash>main>section:nth-child(odd){border-radius:26px 26px 26px 8px}
+#tab-ext .dash>main>section:nth-child(even){border-radius:8px 26px 26px 26px}
+.row-2>section:nth-child(1){border-radius:26px 26px 8px 26px}
+.row-2>section:nth-child(2){border-radius:26px 26px 26px 8px}
+
+/* 会话卡片：静止时也有缓慢呼吸光斑（5s 循环，正好是 10s 刷新周期的整数分频） */
+.card:not(:has(.busy-line))::before{
+  content:"";position:absolute;right:-24px;bottom:-30px;width:130px;height:130px;border-radius:50%;
+  background:radial-gradient(circle,color-mix(in oklab,var(--accent) 16%,transparent),transparent 68%);
+  pointer-events:none;z-index:0;animation:cardOrb 5s ease-in-out infinite;
+}
+@keyframes cardOrb{0%,100%{transform:translate3d(0,0,0) scale(.88);opacity:.45}50%{transform:translate3d(-14px,-10px,0) scale(1.12);opacity:.95}}
+.card:nth-child(2n):not(:has(.busy-line))::before{background:radial-gradient(circle,color-mix(in oklab,var(--violet) 16%,transparent),transparent 68%)}
+.card:nth-child(3n):not(:has(.busy-line))::before{background:radial-gradient(circle,color-mix(in oklab,var(--brass) 16%,transparent),transparent 68%)}
+.card .name::before{animation:statusPulse 5s ease-in-out infinite}
+@keyframes statusPulse{0%,100%{box-shadow:0 0 0 0 var(--ok-soft),0 0 6px var(--ok-soft)}50%{box-shadow:0 0 0 4px var(--ok-soft),0 0 12px var(--ok)}}
+
+/* 指标块：数字流光 + 背景漂移 */
+.tiles{background-size:170% 170%,100% 100%;animation:surfaceDrift 15s ease-in-out infinite alternate}
+@keyframes surfaceDrift{0%{background-position:0% 0%,0 0}100%{background-position:100% 100%,0 0}}
+.tile .v{background:linear-gradient(120deg,var(--fg) 18%,var(--accent-strong) 48%,var(--fg) 82%);background-size:240% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;text-shadow:none;animation:numSheen 10s ease-in-out infinite}
+@keyframes numSheen{0%,100%{background-position:0% 0}50%{background-position:100% 0}}
+@supports not ((-webkit-background-clip:text) or (background-clip:text)){.tile .v{color:var(--fg);-webkit-text-fill-color:currentColor;background:none;animation:none}}
+
+/* 快捷按钮：周期性扫光 */
+.quick .qb::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(110deg,transparent 28%,color-mix(in oklab,var(--accent) 20%,transparent) 50%,transparent 72%);transform:translateX(-120%);animation:qbSheen 8s ease-in-out infinite}
+.quick .qb:nth-child(2n)::before{animation-delay:1.4s}
+.quick .qb:nth-child(3n)::before{animation-delay:2.8s}
+@keyframes qbSheen{0%,68%{transform:translateX(-120%)}100%{transform:translateX(120%)}}
+
+/* 健康与事件 */
+.event{transition:background .2s,transform .2s}
+@media (hover:hover){.event:hover{background:var(--panel-soft);transform:translateX(4px)}}
+.health-item.warn .dot2{animation:breatheGlow 5s ease-in-out infinite}
+
+/* 日程：时间线脉冲、摘要日期流光 */
+.tl-dot{--dot-glow:var(--accent);--dot-glow-soft:var(--accent-soft);animation:tlPulse 5s ease-in-out infinite}
+.tl-item.due .tl-dot{--dot-glow:var(--warn);--dot-glow-soft:var(--warn-soft)}
+@keyframes tlPulse{0%,100%{box-shadow:0 0 0 3px var(--bg),0 0 6px var(--dot-glow-soft)}50%{box-shadow:0 0 0 3px var(--bg),0 0 16px var(--dot-glow)}}
+.ss-date{background:linear-gradient(110deg,var(--fg) 20%,var(--accent-strong) 55%,var(--fg) 85%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;animation:numSheen 10s ease-in-out infinite}
+@supports not ((-webkit-background-clip:text) or (background-clip:text)){.ss-date{color:var(--fg);-webkit-text-fill-color:currentColor;background:none;animation:none}}
+
+/* 日志：扫描光（跟着滚动容器可视区走，不随内容滚走） */
+.log-wrap pre.log{background-color:#060a11;background-image:linear-gradient(180deg,transparent,rgba(141,232,216,.085),transparent);background-repeat:no-repeat;background-size:100% 120px;animation:logScanBg 8s linear infinite}
+@keyframes logScanBg{from{background-position:0 -140px}to{background-position:0 440px}}
+
+/* 星图：边框脉动 + 轨道线 */
+#graph::after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 90px -34px color-mix(in oklab,var(--accent) 55%,transparent);animation:graphPulse 6s ease-in-out infinite alternate}
+@keyframes graphPulse{from{opacity:.45}to{opacity:1}}
+.brain-detail{position:relative}
+.brain-detail::before{content:"";position:absolute;left:16px;right:16px;top:0;height:1px;background:linear-gradient(90deg,transparent,var(--accent),transparent);opacity:.55;animation:h2Dot 3.8s ease-in-out infinite}
+
+/* 印象墙：5 列 + 呼吸光斑 + 错峰入场 */
+.imp-grid .imp-card{animation:cardRise .55s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--i,0)*45ms)}
+@keyframes cardRise{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
+.imp-card::before{content:"";position:absolute;right:-34px;top:-40px;width:170px;height:170px;border-radius:50%;pointer-events:none;z-index:0;background:radial-gradient(circle,color-mix(in oklab,var(--brass) 17%,transparent),transparent 68%);animation:cardOrb 5s ease-in-out infinite}
+.imp-card.short::before{background:radial-gradient(circle,color-mix(in oklab,var(--violet) 19%,transparent),transparent 68%);animation-delay:-4s}
+.imp-card:nth-child(3n)::before{animation-delay:-6s}
+.imp-card{padding:14px 15px}
+.imp-card .body{font-size:13.5px;line-height:1.78}
+.imp-card.short .body{font-size:12.5px;line-height:1.72}
+.imp-group::after{background:linear-gradient(90deg,var(--line),color-mix(in oklab,var(--accent) 45%,transparent),var(--line));background-size:200% 100%;animation:lineFlow 9s linear infinite}
+
+/* 扩展页：等高 + 每块不同造型 */
+#tab-ext .dash.single>main>section{display:flex;flex-direction:column}
+#tab-ext .dash.single>main>section:nth-child(3n+1){--panel-tint:color-mix(in oklab,var(--accent) 12%,transparent)}
+#tab-ext .dash.single>main>section:nth-child(3n+2){--panel-tint:color-mix(in oklab,var(--brass) 12%,transparent)}
+#tab-ext .dash.single>main>section:nth-child(3n){--panel-tint:color-mix(in oklab,var(--violet) 12%,transparent)}
+.hb-care .sec-note::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--bad);margin-right:6px;vertical-align:middle;animation:beatBreathe 2.5s ease-in-out infinite}
+
+/* 记忆检索 / 日记 */
+.results li{transition:background .2s,transform .2s}
+@media (hover:hover){.results li:hover{background:var(--panel-soft);transform:translateX(4px)}}
+.dates button.on{box-shadow:0 0 18px -10px var(--accent)}
+.day-wrap pre.log{box-shadow:inset 0 1px 0 color-mix(in oklab,var(--fg) 5%,transparent)}
 
 /* —— 响应式 —— */
 @media (max-width:1180px){
@@ -742,7 +869,7 @@ select:hover,input[type=text]:hover,input[type=number]:hover,input[type=password
   .side{
     position:sticky;top:0;height:auto;flex-direction:row;align-items:center;gap:10px;
     padding:calc(10px + env(safe-area-inset-top)) 16px 10px;border-right:0;border-bottom:1px solid var(--line);
-    background:var(--bg);backdrop-filter:none;overflow:visible;
+    background:var(--bg);backdrop-filter:none;box-shadow:none;overflow:visible;
   }
   .brand{padding:0}
   .mark{width:34px;height:34px}
@@ -814,7 +941,9 @@ select:hover,input[type=text]:hover,input[type=number]:hover,input[type=password
   .page-head h1{font-size:29px}
   .page-meta{padding-bottom:2px;font-size:10.5px}
   section{padding:18px 17px;border-radius:18px}
-  section.now{padding:20px 18px}
+  section.now{padding:20px 18px;border-radius:22px}
+  .sched-summary,.star,.log-wrap,.row-2>section,.rail>section,.rail>section:nth-child(even),
+  #tab-ext .dash>main>section:nth-child(odd),#tab-ext .dash>main>section:nth-child(even){border-radius:18px}
   .tiles{grid-template-columns:repeat(2,1fr)}
   .tile:nth-child(3){border-left:0}
   .tile:nth-child(n+3){border-top:1px solid var(--line)}
@@ -1303,12 +1432,12 @@ function seedDust() {
   dustDpr = Math.min(1, window.devicePixelRatio || 1)
   ambientCanvas.width = Math.round(dustW * dustDpr); ambientCanvas.height = Math.round(dustH * dustDpr)
   ambientCtx.setTransform(dustDpr, 0, 0, dustDpr, 0, 0)
-  const count = Math.max(28, Math.min(72, Math.round((dustW * dustH) / 26000)))
+  const count = Math.max(30, Math.min(64, Math.round((dustW * dustH) / 24000)))
   let seed = 20261219
   const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
   DUST.length = 0
   for (let i = 0; i < count; i++) DUST.push({
-    x: rnd(), y: rnd(), r: 0.4 + rnd() * 1.25, a: 0.15 + rnd() * 0.45,
+    x: rnd(), y: rnd(), r: 0.5 + rnd() * 1.35, a: 0.24 + rnd() * 0.55,
     ph: rnd() * Math.PI * 2, sp: 0.15 + rnd() * 0.4,
     vx: (rnd() - 0.5) * 0.000018, vy: -0.00001 - rnd() * 0.000025, warm: rnd() > 0.82,
   })
@@ -1317,15 +1446,31 @@ function drawDust(t) {
   if (!ambientCtx) return
   const ctx = ambientCtx, time = t || 0
   ctx.clearRect(0, 0, dustW, dustH)
+  const pts = []
   for (const s of DUST) {
     const x = (((s.x + time * s.vx) % 1) + 1) % 1 * dustW
     const y = (((s.y + time * s.vy) % 1) + 1) % 1 * dustH
-    const tw = reduceMotion ? 1 : 0.55 + 0.45 * Math.sin(time * 0.0011 * s.sp + s.ph)
-    if (s.r > 1.42) { ctx.shadowBlur = 5; ctx.shadowColor = s.warm ? "rgba(233,185,123,.75)" : "rgba(141,232,216,.75)" }
+    pts.push({ x, y, s, tw: reduceMotion ? 1 : 0.55 + 0.45 * Math.sin(time * 0.0011 * s.sp + s.ph) })
+  }
+  // 近邻星尘连线：像一张极淡的星图
+  ctx.lineWidth = 0.7
+  for (let i = 0; i < pts.length; i++) {
+    for (let j = i + 1; j < pts.length; j++) {
+      const dx = pts[i].x - pts[j].x, dy = pts[i].y - pts[j].y
+      const d2 = dx * dx + dy * dy
+      if (d2 > 16900) continue
+      const a = (1 - Math.sqrt(d2) / 130) * 0.12
+      ctx.strokeStyle = `rgba(141,232,216,${a.toFixed(3)})`
+      ctx.beginPath(); ctx.moveTo(pts[i].x, pts[i].y); ctx.lineTo(pts[j].x, pts[j].y); ctx.stroke()
+    }
+  }
+  for (const p of pts) {
+    const s = p.s
+    if (s.r > 1.5) { ctx.shadowBlur = 5; ctx.shadowColor = s.warm ? "rgba(233,185,123,.75)" : "rgba(141,232,216,.75)" }
     else ctx.shadowBlur = 0
-    ctx.globalAlpha = s.a * tw
+    ctx.globalAlpha = s.a * p.tw
     ctx.fillStyle = s.warm ? "#e9b97b" : "#bdf8ee"
-    ctx.beginPath(); ctx.arc(x, y, s.r, 0, Math.PI * 2); ctx.fill()
+    ctx.beginPath(); ctx.arc(p.x, p.y, s.r, 0, Math.PI * 2); ctx.fill()
   }
   ctx.globalAlpha = 1; ctx.shadowBlur = 0
   if (reduceMotion) return
@@ -3590,10 +3735,11 @@ if (typeof ResizeObserver !== "undefined") {
 window.addEventListener("resize", resizeBrain)
 requestAnimationFrame(brainLoop)
 
-function impCard(it, short = false) {
+function impCard(it, short = false, idx = 0) {
   const conf = /置信度：\s*(高|中|低)/.exec(it.meta || "")
   const cls = conf ? (conf[1] === "高" ? "conf-high" : conf[1] === "中" ? "conf-mid" : "conf-low") : "conf-low"
   const card = document.createElement("div"); card.className = short ? "imp-card short" : "imp-card"
+  card.style.setProperty("--i", String(idx))
   card.innerHTML = `<div class="subj">[${esc2(it.subject)}]</div><div class="body">${esc2(it.text)}</div>
     <div class="meta">${conf ? `<span class="conf ${cls}">${esc2(conf[1])}</span>` : ""}${esc2(it.meta || "")}</div>`
   return card
@@ -3605,13 +3751,14 @@ async function loadImpressions() {
     const longItems = d.items || []
     const shortItems = (d.short && d.short.items) || []
     if (!longItems.length && !shortItems.length) { el.innerHTML = '<div class="muted">还没有印象；等 05:00 或点「整理长期 / 整理短期」。</div>'; return }
+    let n = 0
     if (shortItems.length) {
       el.insertAdjacentHTML("beforeend", '<div class="imp-group">短期 · 24 小时内</div>')
-      for (const it of shortItems) el.append(impCard(it, true))
+      for (const it of shortItems) el.append(impCard(it, true, n++))
     }
     if (longItems.length) {
       el.insertAdjacentHTML("beforeend", '<div class="imp-group">长期</div>')
-      for (const it of longItems) el.append(impCard(it))
+      for (const it of longItems) el.append(impCard(it, false, n++))
     }
   } catch (e) { $("imp-list").textContent = "加载失败：" + e.message }
 }

@@ -68,5 +68,14 @@ good(
     html.includes("@supports not ((-webkit-background-clip:text) or (background-clip:text))") &&
     js.includes('getContext("2d")') && js.includes("reduceMotion"),
 )
+good(
+  "看板结构：印象墙 5 列、扩展页等高与模块动效规则仍在",
+  /\.imp-grid\{[^}]*repeat\(5,\s*minmax\(0,\s*1fr\)\)/.test(html) &&
+    /@media\s*\(max-width:900px\)\{\.imp-grid\{grid-template-columns:repeat\(3,/.test(html) &&
+    /#tab-ext\s+\.dash\.single\s*>\s*main\{[^}]*display:grid[^}]*align-items:stretch/.test(html) &&
+    /#tab-ext\s+\.dash\.single\s*>\s*main\s*>\s*section\{height:100%\}/.test(html) &&
+    /section:not\(\.now\)::after/.test(html) && /\.tl-dot\{[^}]*--dot-glow/.test(html) &&
+    /section\{border-radius:26px;isolation:isolate\}/.test(html) && html.includes("overflow-x:clip"),
+)
 
 process.exit(failed ? 1 : 0)
