@@ -39,7 +39,7 @@ good(
 )
 
 const must = [
-  "theme", "update-btn", "update-bar", "heartbeat", "sessions", "subagents",
+  "ambient", "theme", "update-btn", "update-bar", "heartbeat", "sessions", "subagents",
   "today-tiles", "tiles", "bars", "events", "m-local", "m-thinking", "m-cloud",
   "m-subagent", "m-advisor", "m-vision", "lp-enabled", "mf-enabled", "af-roles",
   "health", "board-save", "log-follow", "log-target", "star-shell", "graph",
@@ -49,6 +49,11 @@ const missingControls = must.filter((id) => !ids.includes(id))
 good("看板结构：关键控件齐全", missingControls.length === 0, missingControls.join(", "))
 
 good(
+  "看板结构：光影层元素还在",
+  body.includes('class="cursor-glow"') && body.includes('class="now-aura"') &&
+    body.includes('<canvas id="ambient"') && body.includes('id="ambient" class="ambient" aria-hidden="true"'),
+)
+good(
   "看板结构：主题与星图局部 token 规则仍在",
   html.includes('data-theme="light"') && html.includes("prefers-color-scheme:light") &&
     /\.star\{[^}]*--check:/.test(html),
@@ -56,6 +61,12 @@ good(
 good(
   "看板结构：移动端安全区与底部导航处理在",
   html.includes("env(safe-area-inset-bottom)") && html.includes("env(safe-area-inset-top)"),
+)
+good(
+  "看板结构：动效降级与标题回退仍在",
+  html.includes("prefers-reduced-motion:reduce") && html.includes("animation:none!important") &&
+    html.includes("@supports not ((-webkit-background-clip:text) or (background-clip:text))") &&
+    js.includes('getContext("2d")') && js.includes("reduceMotion"),
 )
 
 process.exit(failed ? 1 : 0)

@@ -30,6 +30,8 @@
   --radius-xl:22px; --radius:16px; --radius-sm:10px;
   --shadow:0 30px 70px rgba(0,0,0,.4); --shadow-soft:0 10px 34px rgba(0,0,0,.18);
   --aurora-1:rgba(80,200,190,.11); --aurora-2:rgba(120,100,220,.12); --aurora-3:rgba(233,185,123,.055);
+  --glow-1:rgba(141,232,216,.24); --glow-2:rgba(233,185,123,.18); --glow-3:rgba(140,120,235,.18);
+  --cursor-glow:rgba(141,232,216,.085); --noise-opacity:.045;
   --chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%238594a6' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6l4.5-5' fill='none' stroke='%2304211d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   color-scheme:dark;
@@ -48,6 +50,8 @@
     --bad:#b8384b; --bad-soft:rgba(184,56,75,.1);
     --shadow:0 28px 64px rgba(35,60,85,.14); --shadow-soft:0 8px 26px rgba(35,60,85,.08);
     --aurora-1:rgba(15,128,117,.08); --aurora-2:rgba(101,82,196,.07); --aurora-3:rgba(162,102,34,.05);
+    --glow-1:rgba(15,128,117,.16); --glow-2:rgba(162,102,34,.12); --glow-3:rgba(101,82,196,.12);
+    --cursor-glow:rgba(15,128,117,.06); --noise-opacity:.028;
     --chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%235e6f81' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     --check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6l4.5-5' fill='none' stroke='%23ffffff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     color-scheme:light;
@@ -66,6 +70,8 @@
   --bad:#b8384b; --bad-soft:rgba(184,56,75,.1);
   --shadow:0 28px 64px rgba(35,60,85,.14); --shadow-soft:0 8px 26px rgba(35,60,85,.08);
   --aurora-1:rgba(15,128,117,.08); --aurora-2:rgba(101,82,196,.07); --aurora-3:rgba(162,102,34,.05);
+  --glow-1:rgba(15,128,117,.16); --glow-2:rgba(162,102,34,.12); --glow-3:rgba(101,82,196,.12);
+  --cursor-glow:rgba(15,128,117,.06); --noise-opacity:.028;
   --chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%235e6f81' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6l4.5-5' fill='none' stroke='%23ffffff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   color-scheme:light;
@@ -253,9 +259,6 @@ section.now{
     var(--panel);
   border-color:color-mix(in oklab,var(--accent) 16%,var(--line));
 }
-section.now::before,section.now::after{content:"";position:absolute;border-radius:50%;pointer-events:none}
-section.now::before{width:430px;height:430px;right:-160px;top:-200px;border:1px solid var(--line);box-shadow:0 0 0 48px rgba(141,232,216,.025),0 0 0 112px rgba(141,232,216,.012)}
-section.now::after{width:200px;height:200px;right:-30px;top:-66px;border:1px solid color-mix(in oklab,var(--brass) 26%,transparent)}
 .now-hero{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(220px,.8fr);gap:26px;align-items:start;position:relative;z-index:1}
 .now-mood .k,.now-item .k{font-size:10.5px;letter-spacing:.16em;color:var(--faint)}
 .now-mood .v{
@@ -579,9 +582,158 @@ pre.log{margin:0;overflow:auto;border:1px solid var(--line);border-radius:12px;p
 .dates button.on{border-color:color-mix(in oklab,var(--accent) 30%,transparent);background:var(--accent-soft);color:var(--accent-strong)}
 .day-wrap pre.log{max-height:320px;font-family:var(--sans);font-size:12.5px;line-height:1.85;color:var(--fg-2)}
 
+/* —— 光影与动效升级 —— */
+.ambient{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+.cursor-glow{position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(560px circle at var(--mx,50vw) var(--my,28vh),var(--cursor-glow),transparent 68%);transition:opacity .4s}
+@media (pointer:coarse){.cursor-glow{display:none}}
+body::before{animation:auroraDrift 26s ease-in-out infinite alternate;will-change:transform}
+@keyframes auroraDrift{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(-1.6%,1.2%,0) scale(1.06)}}
+body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:var(--noise-opacity);mix-blend-mode:overlay;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E");background-size:160px 160px}
+
+/* 品牌与导航 */
+.mark{position:relative}
+.mark::before{content:"";position:absolute;inset:-5px;border-radius:50%;border:1px solid color-mix(in oklab,var(--accent) 34%,transparent);animation:markHalo 5.5s ease-in-out infinite;pointer-events:none}
+@keyframes markHalo{0%,100%{transform:scale(.92);opacity:.22}50%{transform:scale(1.12);opacity:.72}}
+.side-clock{position:relative;overflow:hidden;background:linear-gradient(135deg,var(--panel-soft),color-mix(in oklab,var(--panel-solid) 30%,transparent));box-shadow:inset 0 1px 0 color-mix(in oklab,var(--fg) 8%,transparent),0 18px 40px -32px var(--glow-1)}
+.side-clock::after{content:"";position:absolute;right:-30px;top:-30px;width:96px;height:96px;border-radius:50%;background:radial-gradient(circle,var(--glow-1),transparent 68%);animation:breatheGlow 5s ease-in-out infinite;pointer-events:none}
+.side-clock .js-clock{position:relative;z-index:1;text-shadow:0 0 24px var(--glow-1)}
+.side-clock .js-date{position:relative;z-index:1}
+.tab-btn{transition:background .2s,color .2s,border-color .2s,box-shadow .25s,transform .2s}
+.tab-btn:hover{transform:translateX(2px)}
+.tab-btn.active{box-shadow:inset 0 0 22px -10px var(--glow-1),0 10px 30px -22px var(--glow-1)}
+.tab-btn.active svg{filter:drop-shadow(0 0 6px var(--glow-1))}
+.tab-btn.active::after{animation:activeDot 2.4s ease-in-out infinite}
+@keyframes activeDot{0%,100%{opacity:.5;transform:scale(.75)}50%{opacity:1;transform:scale(1.25)}}
+@keyframes breatheGlow{0%,100%{opacity:.35;transform:scale(.9)}50%{opacity:.9;transform:scale(1.12)}}
+
+/* 页标题流光 */
+.page-head h1{background:linear-gradient(100deg,var(--fg) 0%,var(--fg) 34%,var(--accent-strong) 50%,var(--fg) 66%,var(--fg) 100%);background-size:260% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;animation:titleSheen 12s linear infinite;filter:drop-shadow(0 8px 28px var(--glow-1))}
+@keyframes titleSheen{0%,15%{background-position:100% 0}55%,100%{background-position:0% 0}}
+@supports not ((-webkit-background-clip:text) or (background-clip:text)){
+  .page-head h1{color:var(--fg);-webkit-text-fill-color:currentColor;background:none;filter:none;animation:none}
+}
+
+/* 面板：光影边线、悬停浮光、错峰入场 */
+section{border-radius:24px;transition:border-color .35s,box-shadow .35s}
+section:not(.now)::before{content:"";position:absolute;top:0;left:10%;right:10%;height:1px;background:linear-gradient(90deg,transparent,color-mix(in oklab,var(--accent) 58%,transparent),transparent);opacity:.55;pointer-events:none}
+section:not(.now):hover{border-color:color-mix(in oklab,var(--accent) 24%,var(--line));box-shadow:var(--shadow-soft),0 0 0 1px var(--accent-soft),0 30px 70px -44px var(--glow-1)}
+section.now{border-radius:28px 28px 28px 12px;box-shadow:var(--shadow-soft),0 34px 90px -46px var(--glow-1),inset 0 1px 0 color-mix(in oklab,var(--fg) 8%,transparent)}
+section.now::before{content:"";position:absolute;right:-130px;top:-170px;width:560px;height:560px;border-radius:50%;background:radial-gradient(circle,var(--glow-1),transparent 62%);pointer-events:none;opacity:.85}
+section.now::after{content:"";position:absolute;left:-100px;bottom:-150px;width:380px;height:380px;border-radius:50%;background:radial-gradient(circle,var(--glow-2),transparent 65%);pointer-events:none;opacity:.65}
+.now-aura{position:absolute;inset:0;overflow:hidden;border-radius:inherit;pointer-events:none;z-index:0}
+.now-aura span{position:absolute;right:-110px;top:-140px;width:480px;height:480px;border-radius:50%;background:radial-gradient(circle,var(--glow-1),transparent 60%);animation:auraPulse 7s ease-in-out infinite}
+.now-aura i{position:absolute;right:-100px;top:-128px;width:420px;height:420px;border-radius:50%;border:1px dashed color-mix(in oklab,var(--accent) 32%,transparent);animation:orbitSpin 40s linear infinite}
+.now-aura i:nth-child(2){width:286px;height:286px;right:-33px;top:-61px;border-style:solid;border-color:color-mix(in oklab,var(--brass) 34%,transparent);animation-duration:26s;animation-direction:reverse}
+.now-aura i:nth-child(3){width:156px;height:156px;right:32px;top:4px;border-color:color-mix(in oklab,var(--accent) 24%,transparent);animation-duration:17s}
+.now-aura i::after{content:"";position:absolute;top:-3px;left:50%;width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 14px var(--accent)}
+.now-aura i:nth-child(2)::after{background:var(--brass);box-shadow:0 0 14px var(--brass)}
+@keyframes orbitSpin{to{transform:rotate(360deg)}}
+@keyframes auraPulse{0%,100%{opacity:.55;transform:scale(.94)}50%{opacity:.95;transform:scale(1.08)}}
+.now>.sec-head,.now-hero,.now-imps{position:relative;z-index:1}
+
+.tab-panel:not([hidden]){animation:none}
+.tab-panel:not([hidden]) .dash>main>section,
+.tab-panel:not([hidden]) .dash>aside>section,
+.tab-panel:not([hidden]) .sched-cols>section,
+.tab-panel:not([hidden]) .row-2>section{animation:riseIn .58s cubic-bezier(.2,.8,.2,1) both}
+.dash>main>section:nth-child(1){animation-delay:0s}
+.dash>main>section:nth-child(2){animation-delay:.06s}
+.dash>main>section:nth-child(3){animation-delay:.12s}
+.dash>main>section:nth-child(4){animation-delay:.18s}
+.dash>main>section:nth-child(5){animation-delay:.24s}
+.dash>aside>section:nth-child(1){animation-delay:.09s}
+.dash>aside>section:nth-child(2){animation-delay:.14s}
+.dash>aside>section:nth-child(3){animation-delay:.19s}
+.dash>aside>section:nth-child(4){animation-delay:.24s}
+.dash>aside>section:nth-child(5){animation-delay:.29s}
+.sched-cols>section:nth-child(1){animation-delay:.08s}
+.sched-cols>section:nth-child(2){animation-delay:.14s}
+.row-2>section:nth-child(1){animation-delay:.08s}
+.row-2>section:nth-child(2){animation-delay:.14s}
+@keyframes riseIn{from{opacity:0;transform:translateY(16px) scale(.992)}to{opacity:1;transform:none}}
+
+/* 卡片与聚光 */
+.card,.imp-card,.sub-card,.quick .qb,.tile{position:relative;overflow:hidden}
+.card>*,.imp-card>*,.sub-card>*,.quick .qb>*,.tile>*{position:relative;z-index:1}
+.card::after,.imp-card::after,.sub-card::after,.quick .qb::after,.tile::after{
+  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;opacity:0;transition:opacity .35s;
+  background:radial-gradient(200px circle at var(--px,50%) var(--py,0%),color-mix(in oklab,var(--accent) 20%,transparent),transparent 64%);
+}
+.card:hover::after,.imp-card:hover::after,.sub-card:hover::after,.quick .qb:hover::after,.tile:hover::after{opacity:1}
+.card{border-radius:18px 18px 18px 8px;background:radial-gradient(220px 140px at 100% 0%,var(--accent-soft),transparent 70%),var(--panel-soft);transition:border-color .25s,background .25s,transform .25s,box-shadow .25s}
+.card:hover{transform:translateY(-2px);border-color:color-mix(in oklab,var(--accent) 38%,var(--line));box-shadow:0 18px 40px -24px var(--glow-1)}
+.card:has(.busy-line){box-shadow:0 0 0 1px color-mix(in oklab,var(--warn) 26%,transparent),0 18px 44px -26px var(--warn)}
+.card:has(.busy-line)::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:linear-gradient(110deg,transparent 26%,color-mix(in oklab,var(--warn) 13%,transparent) 48%,transparent 72%);background-size:220% 100%;animation:cardSheen 3.6s linear infinite}
+@keyframes cardSheen{from{background-position:120% 0}to{background-position:-120% 0}}
+.imp-card{border-radius:18px 18px 18px 8px;transition:border-color .25s,background .25s,transform .25s,box-shadow .25s}
+.imp-card:hover{transform:translateY(-2px);box-shadow:0 18px 42px -28px var(--glow-2)}
+.subs>*{flex:none}
+.sub-card{border-radius:16px 16px 16px 7px;transition:border-color .25s,box-shadow .25s,transform .25s,opacity .25s}
+.sub-card:hover{transform:translateY(-1px);border-color:var(--line-strong);box-shadow:0 12px 30px -22px var(--glow-1)}
+.sub-card.beat.live{box-shadow:0 0 0 1px var(--bad-soft),0 0 22px -6px var(--bad-soft)}
+.sa-row{transition:background .2s,box-shadow .2s}
+.sa-row.running{box-shadow:0 8px 26px -20px var(--violet);animation:runningGlow 2.8s ease-in-out infinite}
+@keyframes runningGlow{0%,100%{box-shadow:0 8px 26px -22px var(--violet)}50%{box-shadow:0 8px 30px -12px var(--violet)}}
+
+/* 指标与按钮 */
+.tiles{position:relative;background:linear-gradient(135deg,var(--panel-soft),color-mix(in oklab,var(--panel-solid) 26%,transparent));box-shadow:inset 0 1px 0 color-mix(in oklab,var(--fg) 7%,transparent)}
+.tile{transition:background .25s}
+.tile:hover{background:var(--panel-soft)}
+.tile .v{text-shadow:0 0 22px color-mix(in oklab,var(--accent) 30%,transparent)}
+.quick .qb{transition:transform .2s,border-color .2s,background .2s,box-shadow .2s}
+.quick .qb:hover{transform:translateY(-2px);box-shadow:0 12px 28px -18px var(--glow-1)}
+button{transition:border-color .18s,background .18s,color .18s,box-shadow .18s,transform .12s}
+button:active:not(:disabled){transform:translateY(1px) scale(.985)}
+button:not(.tab-btn):hover:not(:disabled){box-shadow:0 0 0 3px var(--accent-soft)}
+button.primary{position:relative;overflow:hidden;isolation:isolate;box-shadow:0 6px 22px -8px var(--glow-1)}
+button.primary::after{content:"";position:absolute;z-index:-1;top:-20%;bottom:-20%;left:-70%;width:46%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.4),transparent);transform:skewX(-18deg);transition:left .55s ease;pointer-events:none}
+button.primary:hover::after{left:130%}
+button.primary:hover{box-shadow:0 8px 28px -8px var(--accent)}
+.quick .qb{isolation:isolate}
+.quick .qb::after{z-index:-1;background:radial-gradient(140px circle at var(--px,50%) var(--py,0%),var(--accent-soft),transparent 65%)}
+
+/* 开关与输入发光 */
+label.check>input[type=checkbox]{transition:background .2s,border-color .2s,box-shadow .25s}
+label.check>input[type=checkbox]:checked{box-shadow:0 0 0 3px var(--accent-soft),0 0 16px -4px var(--accent)}
+input[type=checkbox]:checked{box-shadow:0 0 10px -3px var(--accent)}
+input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px var(--accent-soft),0 0 22px -8px var(--accent)}
+select:hover,input[type=text]:hover,input[type=number]:hover,input[type=password]:hover,input[type=search]:hover,textarea:hover{background:var(--panel-2)}
+.af-roles label.check{transition:border-color .2s,background .2s,color .2s,transform .15s,box-shadow .2s}
+.af-roles label.check:hover{transform:translateY(-1px)}
+.af-roles label.check:has(input:checked){box-shadow:0 0 16px -8px var(--accent)}
+
+/* 热力、柱状、日志、星图 */
+.heat-cell{transform-origin:bottom}
+.heat.animate .heat-cell{animation:heatPop .55s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--i,0)*16ms)}
+.heat-cell:hover{z-index:6}
+.heat-cell.on{box-shadow:0 0 16px -3px var(--accent),inset 0 1px 0 rgba(255,255,255,.25)}
+@keyframes heatPop{from{transform:scaleY(.15);opacity:.2}to{transform:scaleY(1);opacity:1}}
+.bars.animate .bar .b{transform-origin:bottom;animation:barRise .85s cubic-bezier(.2,.85,.25,1) both}
+.bars.animate .bar:nth-child(1) .b{animation-delay:.03s}
+.bars.animate .bar:nth-child(2) .b{animation-delay:.09s}
+.bars.animate .bar:nth-child(3) .b{animation-delay:.15s}
+.bars.animate .bar:nth-child(4) .b{animation-delay:.21s}
+.bars.animate .bar:nth-child(5) .b{animation-delay:.27s}
+.bars.animate .bar:nth-child(6) .b{animation-delay:.33s}
+.bars.animate .bar:nth-child(7) .b{animation-delay:.39s}
+@keyframes barRise{from{transform:scaleY(.06);opacity:.25}to{transform:scaleY(1);opacity:1}}
+.bar .b{transition:filter .2s,box-shadow .2s}
+.bar:hover .b{box-shadow:0 0 22px -4px var(--accent)}
+.log-wrap{position:relative}
+.log-wrap pre.log{box-shadow:inset 0 1px 0 rgba(255,255,255,.04),inset 0 0 60px -30px rgba(141,232,216,.25),0 18px 44px -34px rgba(0,0,0,.7);position:relative;overflow:auto}
+.log-wrap pre.log::selection{background:rgba(141,232,216,.25)}
+.star{box-shadow:0 28px 80px -34px rgba(0,0,0,.7),0 0 0 1px rgba(164,192,222,.14),0 0 60px -30px rgba(141,232,216,.28)}
+#graph{box-shadow:inset 0 0 80px -30px rgba(4,6,12,.8)}
+.brain-detail{background:linear-gradient(180deg,rgba(7,10,17,.35),rgba(7,10,17,.65))}
+.health-item{transition:border-color .2s,background .2s,box-shadow .2s}
+.health-item:hover{border-color:var(--line-strong);background:var(--panel-2);box-shadow:0 10px 24px -20px var(--glow-1)}
+.health-item.ok .dot2{animation:breatheGlow 4s ease-in-out infinite}
+.health-item.bad .dot2{animation:busyPulse 1.2s ease-in-out infinite}
+.update-bar{box-shadow:0 16px 44px -28px var(--glow-1)}
+
 /* —— 响应式 —— */
 @media (max-width:1180px){
-  .dash{grid-template-columns:1fr}
+  .dash{grid-template-columns:1fr;align-items:stretch}
   .rail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
   .rail > section{margin:0}
 }
@@ -691,6 +843,8 @@ pre.log{margin:0;overflow:auto;border:1px solid var(--line);border-radius:12px;p
 </style>
 </head>
 <body>
+<canvas id="ambient" class="ambient" aria-hidden="true"></canvas>
+<div class="cursor-glow" aria-hidden="true"></div>
 <div class="app">
   <aside class="side">
     <div class="brand">
@@ -772,6 +926,7 @@ pre.log{margin:0;overflow:auto;border:1px solid var(--line);border-radius:12px;p
       <div class="dash">
         <main>
           <section class="now">
+            <div class="now-aura" aria-hidden="true"><span></span><i></i><i></i><i></i></div>
             <div class="sec-head"><h2>她此刻</h2><span class="spacer"></span><span class="sec-note" id="now-mode">…</span></div>
             <div class="now-hero">
               <div class="now-mood">
@@ -1136,6 +1291,114 @@ function tickClock() {
 }
 tickClock()
 setInterval(tickClock, 1000)
+
+// 背景星尘：轻量 2D 粒子 + 偶尔一颗流星；reduced-motion 只画静态星点
+const ambientCanvas = $("ambient")
+const ambientCtx = ambientCanvas ? ambientCanvas.getContext("2d") : null
+const DUST = []
+let dustW = 0, dustH = 0, dustDpr = 1, shooting = null, nextShootAt = 4200
+function seedDust() {
+  if (!ambientCtx) return
+  dustW = window.innerWidth; dustH = window.innerHeight
+  dustDpr = Math.min(1, window.devicePixelRatio || 1)
+  ambientCanvas.width = Math.round(dustW * dustDpr); ambientCanvas.height = Math.round(dustH * dustDpr)
+  ambientCtx.setTransform(dustDpr, 0, 0, dustDpr, 0, 0)
+  const count = Math.max(28, Math.min(72, Math.round((dustW * dustH) / 26000)))
+  let seed = 20261219
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+  DUST.length = 0
+  for (let i = 0; i < count; i++) DUST.push({
+    x: rnd(), y: rnd(), r: 0.4 + rnd() * 1.25, a: 0.15 + rnd() * 0.45,
+    ph: rnd() * Math.PI * 2, sp: 0.15 + rnd() * 0.4,
+    vx: (rnd() - 0.5) * 0.000018, vy: -0.00001 - rnd() * 0.000025, warm: rnd() > 0.82,
+  })
+}
+function drawDust(t) {
+  if (!ambientCtx) return
+  const ctx = ambientCtx, time = t || 0
+  ctx.clearRect(0, 0, dustW, dustH)
+  for (const s of DUST) {
+    const x = (((s.x + time * s.vx) % 1) + 1) % 1 * dustW
+    const y = (((s.y + time * s.vy) % 1) + 1) % 1 * dustH
+    const tw = reduceMotion ? 1 : 0.55 + 0.45 * Math.sin(time * 0.0011 * s.sp + s.ph)
+    if (s.r > 1.42) { ctx.shadowBlur = 5; ctx.shadowColor = s.warm ? "rgba(233,185,123,.75)" : "rgba(141,232,216,.75)" }
+    else ctx.shadowBlur = 0
+    ctx.globalAlpha = s.a * tw
+    ctx.fillStyle = s.warm ? "#e9b97b" : "#bdf8ee"
+    ctx.beginPath(); ctx.arc(x, y, s.r, 0, Math.PI * 2); ctx.fill()
+  }
+  ctx.globalAlpha = 1; ctx.shadowBlur = 0
+  if (reduceMotion) return
+  if (!shooting && time > nextShootAt) {
+    const fromLeft = Math.random() > 0.5
+    shooting = { x: (fromLeft ? -0.05 : 1.05) * dustW, y: (0.08 + Math.random() * 0.32) * dustH, vx: (fromLeft ? 1 : -1) * (0.55 + Math.random() * 0.3), vy: 0.22 + Math.random() * 0.14, born: time, life: 1300 }
+    nextShootAt = time + 8000 + Math.random() * 9000
+  }
+  if (shooting) {
+    const age = time - shooting.born
+    if (age > shooting.life) shooting = null
+    else {
+      const k = age / 1000
+      const x = shooting.x + shooting.vx * k * dustW, y = shooting.y + shooting.vy * k * dustW
+      const tail = Math.min(1, age / 350) * (1 - Math.max(0, (age - shooting.life + 500) / 500))
+      const tx = x - shooting.vx * 90, ty = y - shooting.vy * 90
+      const g = ctx.createLinearGradient(x, y, tx, ty)
+      g.addColorStop(0, `rgba(225,255,250,${(0.85 * tail).toFixed(3)})`)
+      g.addColorStop(1, "rgba(141,232,216,0)")
+      ctx.strokeStyle = g; ctx.lineWidth = 1.6; ctx.lineCap = "round"
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke()
+    }
+  }
+}
+seedDust()
+let dustResizeTimer = 0
+function scheduleDustResize() {
+  clearTimeout(dustResizeTimer)
+  dustResizeTimer = setTimeout(() => {
+    seedDust()
+    shooting = null
+    if (reduceMotion) drawDust(0)
+  }, 140)
+}
+if (ambientCtx && !reduceMotion) {
+  let lastDust = 0
+  const dustLoop = (t) => {
+    if (!document.hidden && t - lastDust >= 32) { lastDust = t; drawDust(t) }
+    requestAnimationFrame(dustLoop)
+  }
+  requestAnimationFrame(dustLoop)
+  window.addEventListener("resize", scheduleDustResize)
+} else if (ambientCtx) {
+  drawDust(0)
+  window.addEventListener("resize", scheduleDustResize)
+}
+
+// 鼠标聚光：给卡片传 --px/--py，给背景光斑传 --mx/--my
+if (window.matchMedia("(pointer:fine)").matches) {
+  const cursorGlowEl = document.querySelector(".cursor-glow")
+  let mx = 0, my = 0, queued = false
+  document.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch") return
+    mx = e.clientX; my = e.clientY
+    const tgt = e.target && e.target.closest ? e.target.closest(".card,.imp-card,.sub-card,.tile,.quick .qb") : null
+    if (tgt) {
+      const r = tgt.getBoundingClientRect()
+      tgt.style.setProperty("--px", `${Math.round(e.clientX - r.left)}px`)
+      tgt.style.setProperty("--py", `${Math.round(e.clientY - r.top)}px`)
+    }
+    if (!queued) {
+      queued = true
+      requestAnimationFrame(() => {
+        if (cursorGlowEl) {
+          cursorGlowEl.style.setProperty("--mx", `${mx}px`)
+          cursorGlowEl.style.setProperty("--my", `${my}px`)
+        }
+        queued = false
+      })
+    }
+  }, { passive: true })
+}
+
 let FEATURES = { impressions: false }
 let impressionsLoaded = false
 
@@ -1947,7 +2210,13 @@ function renderUsage(u) {  if (!u) return
     days.push(byDay.get(day) || { day, input: 0, output: 0, cacheRead: 0, cost: 0, req: 0, cloud: 0, local: 0 })
   }
   const max = Math.max(1, ...days.map((r) => r.input + r.output))
-  $("bars").innerHTML = days.map((r) => {
+  const barsEl = $("bars")
+  if (!barsEl) return
+  if (!barsEl.dataset.ready) {
+    barsEl.classList.add("animate"); barsEl.dataset.ready = "1"
+    setTimeout(() => barsEl.classList.remove("animate"), 1500)
+  }
+  barsEl.innerHTML = days.map((r) => {
     const h = Math.round(((r.input + r.output) / max) * 100)
     return `<div class="bar${r.input + r.output ? "" : " zero"}" title="${r.day} · ${fmt(r.input + r.output)} tokens"><div class="b" style="height:${h}%"></div><div class="d">${r.day.slice(5)}</div></div>`
   }).join("")
@@ -2018,9 +2287,15 @@ async function loadActivity() {
     const d = await getJson("/api/activity")
     const hours = Array.isArray(d.hours) ? d.hours : []
     const max = Math.max(1, ...hours)
-    $("heat").innerHTML = hours.map((n, i) => {
+    const heatEl = $("heat")
+    if (heatEl && !heatEl.dataset.ready) {
+      heatEl.dataset.ready = "1"
+      heatEl.classList.add("animate")
+      setTimeout(() => heatEl.classList.remove("animate"), 1500)
+    }
+    heatEl.innerHTML = hours.map((n, i) => {
       const h = Math.max(3, Math.round((n / max) * 56))
-      return `<div class="heat-cell${n ? " on" : ""}" style="height:${h}px" data-tip="${i}:00 · ${n} 条"></div>`
+      return `<div class="heat-cell${n ? " on" : ""}" style="height:${h}px;--i:${i}" data-tip="${i}:00 · ${n} 条"></div>`
     }).join("")
     $("today-note").textContent = `消息 ${d.total || 0} 条`
     $("heat-hint").textContent = d.total ? `今天共 ${d.total} 条消息，峰值 ${max} 条/小时` : "今天还没有消息"
