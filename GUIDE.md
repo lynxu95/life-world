@@ -134,7 +134,7 @@ perceive({ path: "tmp/xxx.mp4", question: "这段视频讲了什么" })
 ~/.local/share/life-world/bin/lwctl board status
 ```
 
-- 页面：概览（会话 / 模型 / 今日 / 用量 / 日程 / 事件 / 关怀）、日程、记忆（星图 / 印象墙 / 检索 / 日记 / 日志）。
+- 页面：概览（她此刻 / 会话与子代理 / 今日 / 用量 / 事件 / 模型 / 快捷操作 / 健康）、日程（时间线 / 心跳 / 日志）、记忆（星图 / 印象墙 / 检索 / 日记）、扩展功能（抽屉 / 心跳关怀 / Home Assistant / 网关 / 余波 / 化形）；深浅双主题与手机底部导航。
 - 默认只绑本机；改 `0.0.0.0` 后局域网内可访问。
 - 监听地址 / 端口写在 `life-world.json` 的 `board` 段，环境变量 `LW_BOARD_HOST` / `LW_BOARD_PORT` 优先级更高。
 
