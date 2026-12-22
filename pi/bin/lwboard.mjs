@@ -24,6 +24,9 @@ const WORLD = join(ROOT, "worlds/default")
 const CONFIG_FILE = join(ROOT, "life-world.json")
 const HA_SECRET_FILE = join(WORLD, "机密抽屉", "钥匙串", "homeassistant.json")
 const FORMS_FILE = join(WORLD, "identity", "化形表.md")
+const SYSTEM_PROMPT_FILE = join(WORLD, "identity", "系统提示词.md")
+const SYSTEM_PROMPT_MAX_CHARS = 4000
+const MOOD_STATE_FILE = join(WORLD, "identity", "心情.json")
 const STATUS_DIR = join(ROOT, "status")
 const BG_DIR = join(ROOT, "bg")
 const MEM_INDEX_FILE = join(ROOT, "memory-index.db")
@@ -82,6 +85,30 @@ function readLocalLockStrict() {
       reason: typeof v.reason === "string" ? v.reason : undefined,
     }
   } catch { return { enabled: true, broken: true } }
+}
+
+/** 概览「她此刻」的当前心情：读 mood 工具维护的 identity/心情.json；过期按平静显示 */
+function moodOverviewText() {
+  const raw = readJson(MOOD_STATE_FILE, null)
+  const cur = raw && typeof raw === "object" && !Array.isArray(raw) ? raw.current : null
+  if (!cur || typeof cur !== "object" || Array.isArray(cur)) return "平静（当前没有设定心情）"
+  const name = String(cur.name || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
+  const start = Date.parse(String(cur.startedAt || ""))
+  const end = Date.parse(String(cur.endsAt || ""))
+  const moods = Array.isArray(raw.moods) ? raw.moods : []
+  const hit = moods.find((m) => m && typeof m === "object" && String(m.name || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim() === name)
+  if (!name || !hit || !Number.isFinite(start) || !Number.isFinite(end) || end <= Date.now()) return "平静（当前没有设定心情）"
+  const effect = String(hit.effect || "").replace(/\s+/g, " ").trim()
+  const ms = end - Date.now()
+  const remain = (() => {
+    if (ms < 60_000) return "不到 1 分钟"
+    const mins = Math.max(1, Math.round(ms / 60_000))
+    const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60
+    if (d > 0) return `${d} 天${h ? ` ${h} 小时` : ""}`
+    if (h > 0) return `${h} 小时${m ? ` ${m} 分` : ""}`
+    return `${m} 分钟`
+  })()
+  return `「${name}」${effect ? `${effect} · ` : ""}还剩 ${remain}`
 }
 
 /** 生效会话名单（与扩展同一套语义：非数组按默认 qq/home，数组 trim 掉空白） */
@@ -642,8 +669,8 @@ function memoryGraph(limit = 400) {
     { file: "我是谁-待沉淀.md", label: "待沉淀", satelliteOf: "我是谁.md" },
     { file: "我是谁-存档.md", label: "我是谁·存档", satelliteOf: "我是谁.md" },
     { file: "心情.md", label: "心情" },
-    { file: "心情-存档.md", label: "心情·存档", satelliteOf: "心情.md" },
     { file: "用户画像.md", label: "用户画像" },
+    { file: "系统提示词.md", label: "系统提示词" },
     { file: "模型使用规范.md", label: "模型规范" },
     { file: "操作规范.md", label: "操作规范" },
     { file: "化形表.md", label: "化形" },
@@ -763,13 +790,7 @@ const server = http.createServer(async (req, res) => {
         subagent: c.subagent || {},
         advisor: c.advisor || {},
         modelMode: readJson(join(ROOT, "model-mode.json"), null),
-        mood: (() => {
-          try {
-            const s = readFileSync(join(WORLD, "identity", "心情.md"), "utf8")
-            const line = s.split("\n").map((x) => x.trim()).find((x) => x && !x.startsWith("#"))
-            return line ? line.replace(/^[-*]\s*/, "").slice(0, 200) : ""
-          } catch { return "" }
-        })(),
+        mood: moodOverviewText(),
         care: { ...DEFAULT_CARE, ...(c.care || {}) },
         features: FEATURES,
         heartbeatMaxMinutes: (() => {
@@ -884,11 +905,28 @@ const server = http.createServer(async (req, res) => {
       const limit = Math.max(1, Math.min(50, Number(url.searchParams.get("limit")) || 20))
       return json(res, 200, { rows: memorySearch(q, limit) })
     }
+    if (req.method === "GET" && url.pathname === "/api/system-prompt") {
+      let text = ""
+      try { text = readFileSync(SYSTEM_PROMPT_FILE, "utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/\s+$/, "") } catch { /* 还没建过 */ }
+      return json(res, 200, { ok: true, text, maxChars: SYSTEM_PROMPT_MAX_CHARS })
+    }
+    if (req.method === "POST" && url.pathname === "/api/system-prompt") {
+      const data = await body(req)
+      if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.text !== "string") return json(res, 200, { ok: false, msg: "缺少 text" })
+      const text = data.text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/\s+$/, "")
+      const count = Array.from(text).length
+      if (count > SYSTEM_PROMPT_MAX_CHARS) return json(res, 200, { ok: false, msg: `系统提示词太长了（${count}/${SYSTEM_PROMPT_MAX_CHARS} 字）` })
+      try {
+        mkdirSync(dirname(SYSTEM_PROMPT_FILE), { recursive: true, mode: 0o700 })
+        writeAtomic(SYSTEM_PROMPT_FILE, text)
+      } catch (e) { return json(res, 200, { ok: false, msg: `系统提示词写不进去：${String(e)}` }) }
+      return json(res, 200, { ok: true, msg: text ? "已保存，下一轮生效" : "已清空，下一轮生效", count, maxChars: SYSTEM_PROMPT_MAX_CHARS })
+    }
     if (req.method === "GET" && url.pathname === "/api/node") {
       const id = String(url.searchParams.get("id") || "")
       if (!id) return json(res, 400, { error: "missing id" })
       if (id.startsWith("doc-")) {
-        const allowed = new Set(["我是谁.md", "我是谁-待沉淀.md", "我是谁-存档.md", "心情.md", "心情-存档.md", "用户画像.md", "模型使用规范.md", "操作规范.md", "化形表.md", "印象.md", "印象-短期.md"])
+        const allowed = new Set(["我是谁.md", "我是谁-待沉淀.md", "我是谁-存档.md", "心情.md", "用户画像.md", "系统提示词.md", "模型使用规范.md", "操作规范.md", "化形表.md", "印象.md", "印象-短期.md"])
         const file = id.slice(4)
         if (!allowed.has(file)) return json(res, 404, { error: "not found" })
         const path = join(WORLD, "identity", file)

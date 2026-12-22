@@ -40,6 +40,7 @@ good(
 
 const must = [
   "ambient", "theme", "update-btn", "update-bar", "heartbeat", "sessions", "subagents",
+  "sysprompt-text", "sysprompt-save", "sysprompt-count", "sysprompt-hint", "day-content", "dates",
   "today-tiles", "tiles", "bars", "events", "m-local", "m-thinking", "m-cloud",
   "m-subagent", "m-advisor", "m-vision", "lp-enabled", "mf-enabled", "af-roles",
   "health", "board-save", "log-follow", "log-target", "star-shell", "graph",

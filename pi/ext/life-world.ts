@@ -44,7 +44,16 @@ const OPS_RULE = "动手前先看一眼 skill/help，有没有现成工具；自
 const PROFILE_REL = "worlds/default/identity/用户画像.md"
 const PRIVATE_PROFILE_REL = "worlds/default/机密抽屉/用户画像-私密.md"
 const PROFILE_FILE = join(IDENTITY_DIR, "用户画像.md")
+/** 心情：mood 工具维护 identity/心情.json；心情.md 只是自动生成的展示文档 */
 const MOOD_FILE = join(IDENTITY_DIR, "心情.md")
+const MOOD_STATE_FILE = join(IDENTITY_DIR, "心情.json")
+const MOOD_MAX_NAME = 30
+const MOOD_MAX_EFFECT = 200
+const MOOD_MAX_MINUTES = 30 * 24 * 60
+/** 系统提示词：看板「记忆 → 系统提示词」编辑；随 system prompt 注入，标签「系统提示词」 */
+const SYSTEM_PROMPT_FILE = join(IDENTITY_DIR, "系统提示词.md")
+const SYSTEM_PROMPT_MARK = "## 系统提示词"
+const SYSTEM_PROMPT_MAX_CHARS = 4000
 const IMPRESSION_FILE = join(IDENTITY_DIR, "印象.md")
 const SHORT_IMPRESSION_FILE = join(IDENTITY_DIR, "印象-短期.md")
 const IMPRESSION_MARK = "## 我的印象"
@@ -210,7 +219,7 @@ const HOME_BG_BODY = [
   "- 后台和其他所有会话（QQ、群聊、终端）都是同一个你；后台不扮演聊天。",
 ].join("\n")
 
-/** 模型使用规范：放在 identity 下，和心情一样注入；硬上限 500 字，超出截断 */
+/** 模型使用规范：放在 identity 下，和操作规范、系统提示词同一套注入；硬上限 500 字，超出截断 */
 const MODEL_RULES_FILE = join(IDENTITY_DIR, "模型使用规范.md")
 const MODEL_RULES_MARK = "## 模型使用规范"
 const MODEL_RULES_MAX_CHARS = 500
@@ -786,14 +795,190 @@ function bridgeStatus(): string {
   return Number.isFinite(ms) && Date.now() - ms < 90_000 ? "在线" : "桥接未运行"
 }
 
-function moodLine(): string {
-  const raw = readText(MOOD_FILE)
-  if (!raw) return "无"
-  for (const line of raw.split("\n")) {
-    const t = line.replace(/^[-*\s#]+/, "").trim()
-    if (t && !t.startsWith(">") && !t.startsWith("当前状态")) return t.slice(0, 80)
+interface MoodEntry { name: string; effect: string; createdAt: string; lastUsedAt?: string; uses: number }
+interface MoodCurrent { name: string; startedAt: string; endsAt: string; minutes: number }
+interface MoodState { version: number; moods: MoodEntry[]; current: MoodCurrent | null }
+
+function cleanMoodField(v: any, max: number): string {
+  const s = String(v ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
+  return Array.from(s).slice(0, max).join("")
+}
+function emptyMoodState(): MoodState { return { version: 1, moods: [], current: null } }
+function normalizeMoodState(raw: any): MoodState {
+  const out = emptyMoodState()
+  const seen = new Set<string>()
+  for (const m of Array.isArray(raw?.moods) ? raw.moods : []) {
+    if (!m || typeof m !== "object") continue
+    const name = cleanMoodField(m.name, MOOD_MAX_NAME)
+    const effect = cleanMoodField(m.effect, MOOD_MAX_EFFECT)
+    if (!name || !effect || seen.has(name)) continue
+    seen.add(name)
+    const createdMs = Date.parse(String(m.createdAt || ""))
+    const lastMs = Date.parse(String(m.lastUsedAt || ""))
+    out.moods.push({
+      name, effect,
+      createdAt: Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : new Date().toISOString(),
+      ...(Number.isFinite(lastMs) ? { lastUsedAt: new Date(lastMs).toISOString() } : {}),
+      uses: Math.max(0, Math.floor(Number(m.uses) || 0)),
+    })
   }
-  return "无"
+  const c = raw?.current
+  if (c && typeof c === "object") {
+    const name = cleanMoodField(c.name, MOOD_MAX_NAME)
+    const startMs = Date.parse(String(c.startedAt || ""))
+    const endMs = Date.parse(String(c.endsAt || ""))
+    const minutes = Math.round(Number(c.minutes) || 0)
+    if (name && seen.has(name) && Number.isFinite(startMs) && Number.isFinite(endMs) && minutes > 0) {
+      out.current = { name, startedAt: new Date(startMs).toISOString(), endsAt: new Date(endMs).toISOString(), minutes }
+    }
+  }
+  return out
+}
+function readMoodState(): MoodState {
+  if (!existsSync(MOOD_STATE_FILE)) return emptyMoodState()
+  try { return normalizeMoodState(JSON.parse(readFileSync(MOOD_STATE_FILE, "utf8"))) } catch { return emptyMoodState() }
+}
+function readMoodStateStrict(): { ok: boolean; state?: MoodState; msg?: string } {
+  if (!existsSync(MOOD_STATE_FILE)) return { ok: true, state: emptyMoodState() }
+  try {
+    const raw = JSON.parse(readFileSync(MOOD_STATE_FILE, "utf8"))
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || !Array.isArray(raw.moods)) return { ok: false, msg: "心情状态文件结构不对，没改（identity/心情.json）。" }
+    return { ok: true, state: normalizeMoodState(raw) }
+  } catch { return { ok: false, msg: "心情状态文件解析失败，没改（identity/心情.json）。" } }
+}
+function activeMood(state: MoodState, now = Date.now()): { entry: MoodEntry; current: MoodCurrent; endsMs: number; remainMs: number } | null {
+  const c = state.current
+  if (!c) return null
+  const endsMs = Date.parse(c.endsAt)
+  if (!Number.isFinite(endsMs) || endsMs <= now) return null
+  const entry = state.moods.find((m) => m.name === c.name)
+  if (!entry) return null
+  return { entry, current: c, endsMs, remainMs: endsMs - now }
+}
+function moodRemainText(ms: number): string {
+  if (ms < 60_000) return "不到 1 分钟"
+  const mins = Math.max(1, Math.round(ms / 60_000))
+  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60
+  if (d > 0) return `${d} 天${h ? ` ${h} 小时` : ""}`
+  if (h > 0) return `${h} 小时${m ? ` ${m} 分` : ""}`
+  return `${m} 分钟`
+}
+function moodTime(iso: string): string {
+  const ms = Date.parse(iso)
+  return Number.isFinite(ms) ? stamp(new Date(ms)) : "时间异常"
+}
+function moodLine(): string {
+  const act = activeMood(readMoodState())
+  if (!act) return "无"
+  return `「${act.entry.name}」${act.entry.effect}（还剩 ${moodRemainText(act.remainMs)}）`
+}
+function renderMoodDoc(state: MoodState): string {
+  const now = Date.now()
+  const act = activeMood(state, now)
+  const lines: string[] = [
+    "<!-- 由 mood 工具自动生成，只用于展示，请勿手动编辑；心情用 mood 工具维护。 -->",
+    "# 心情",
+    "",
+    "## 当前心情",
+  ]
+  if (act) {
+    lines.push(`- 「${act.entry.name}」：${act.entry.effect}`)
+    lines.push(`- 开始：${moodTime(act.current.startedAt)} · 结束：${moodTime(act.current.endsAt)}（持续 ${act.current.minutes} 分钟）`)
+  } else if (state.current) {
+    lines.push(`- 无（上一段「${state.current.name}」已结束）`)
+  } else {
+    lines.push("- 无（平静）")
+  }
+  lines.push("", "## 存在过的心情")
+  const list = [...state.moods].sort((a, b) => String(b.lastUsedAt || b.createdAt).localeCompare(String(a.lastUsedAt || a.createdAt)))
+  if (!list.length) lines.push("- （还没有）")
+  else for (const m of list) {
+    const activeTag = act && act.entry.name === m.name ? " · 当前" : ""
+    lines.push(`- ${m.name}：${m.effect}（${m.uses} 次${m.lastUsedAt ? ` · 最近 ${moodTime(m.lastUsedAt)}` : ""}${activeTag}）`)
+  }
+  return lines.join("\n") + "\n"
+}
+function writeMoodState(state: MoodState): void {
+  mkdirSync(IDENTITY_DIR, { recursive: true, mode: 0o700 })
+  atomicWrite(MOOD_STATE_FILE, JSON.stringify(state, null, 2))
+  atomicWrite(MOOD_FILE, renderMoodDoc(state))
+}
+function syncMoodDoc(): void {
+  try {
+    if (!existsSync(MOOD_STATE_FILE)) return
+    withWorldLock(() => {
+      const r = readMoodStateStrict()
+      if (!r.ok || !r.state) return
+      const next = renderMoodDoc(r.state)
+      if (readText(MOOD_FILE) !== next.trim()) atomicWrite(MOOD_FILE, next)
+    })
+  } catch { /* ignore */ }
+}
+function moodTool(params: any): string {
+  const action = String(params?.action || "").trim().toLowerCase()
+  if (action === "list") {
+    const loaded = readMoodStateStrict()
+    if (!loaded.ok || !loaded.state) return loaded.msg || "心情状态文件读不出来（identity/心情.json）。"
+    const st = loaded.state
+    const now = Date.now()
+    const act = activeMood(st, now)
+    const lines: string[] = [
+      act
+        ? `当前心情：「${act.entry.name}」${act.entry.effect}（还剩 ${moodRemainText(act.remainMs)}，到 ${moodTime(act.current.endsAt)} 结束）`
+        : st.current ? `当前心情：无（上一段「${st.current.name}」已结束）` : "当前心情：无",
+    ]
+    if (!st.moods.length) {
+      lines.push("", "还没有任何心情记录。用 mood({ action: \"new\", name: \"…\", effect: \"…\", minutes: 120 }) 新建并启用。")
+      return lines.join("\n")
+    }
+    const list = [...st.moods].sort((a, b) => String(b.lastUsedAt || b.createdAt).localeCompare(String(a.lastUsedAt || a.createdAt)))
+    lines.push("", `存在过的心情（${list.length}）：`)
+    for (const m of list) {
+      const activeTag = act && act.entry.name === m.name ? ` · 当前 · 还剩 ${moodRemainText(act.remainMs)}` : ""
+      lines.push(`- ${m.name}：${m.effect}（${m.uses} 次${m.lastUsedAt ? ` · 最近 ${moodTime(m.lastUsedAt)}` : ""}${activeTag}）`)
+    }
+    lines.push("", "启用已有：mood({ action: \"set\", name: \"…\", minutes: 60 })；新建：mood({ action: \"new\", name: \"…\", effect: \"…\", minutes: 120 })")
+    return lines.join("\n")
+  }
+  if (action !== "set" && action !== "new") return "action 只能是 list（列出心情）/ set（启用已有）/ new（新建并启用）。"
+  const rawName = String(params?.name ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
+  if (!rawName) return "要给心情名 name。"
+  if (Array.from(rawName).length > MOOD_MAX_NAME) return `心情名太长了（最多 ${MOOD_MAX_NAME} 字）。`
+  let effect = ""
+  if (action === "new") {
+    const rawEffect = String(params?.effect ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
+    if (!rawEffect) return "新建心情要给效果介绍 effect：这个心情下的状态/行为倾向。"
+    if (Array.from(rawEffect).length > MOOD_MAX_EFFECT) return `效果介绍太长了（最多 ${MOOD_MAX_EFFECT} 字）。`
+    effect = rawEffect
+  }
+  const rawMinutes = Number(params?.minutes)
+  if (!Number.isInteger(rawMinutes) || rawMinutes < 1 || rawMinutes > MOOD_MAX_MINUTES) return `minutes 要填整数分钟，范围 1~${MOOD_MAX_MINUTES}（最长 30 天）。`
+  const minutes = rawMinutes
+  const result = withWorldLock(() => {
+    const loaded = readMoodStateStrict()
+    if (!loaded.ok || !loaded.state) return loaded.msg || "心情状态读不出来，没改。"
+    const st = loaded.state
+    const now = Date.now()
+    const startedAt = new Date(now).toISOString()
+    const endsAt = new Date(now + minutes * 60_000).toISOString()
+    const prev = activeMood(st, now)?.entry.name || ""
+    if (action === "set") {
+      const entry = st.moods.find((m) => m.name === rawName)
+      if (!entry) return `没有叫「${rawName}」的心情。${st.moods.length ? `存在过的：${st.moods.map((m) => m.name).join("、")}` : "还没有任何心情，先用 action:\"new\" 新建一个。"}`
+      entry.uses = (entry.uses || 0) + 1
+      entry.lastUsedAt = startedAt
+      st.current = { name: rawName, startedAt, endsAt, minutes }
+      writeMoodState(st)
+      return `已设为「${rawName}」：${entry.effect}。持续 ${minutes} 分钟，到 ${moodTime(endsAt)} 结束。${prev && prev !== rawName ? `（替换了「${prev}」）` : ""}`
+    }
+    const existing = st.moods.find((m) => m.name === rawName)
+    if (existing) return `已经有叫「${rawName}」的心情了（${existing.effect}）。想用它就 action:"set"；要不同的心情请换个名字。`
+    st.moods.push({ name: rawName, effect, createdAt: startedAt, lastUsedAt: startedAt, uses: 1 })
+    st.current = { name: rawName, startedAt, endsAt, minutes }
+    writeMoodState(st)
+    return `新心情「${rawName}」已创建并启用：${effect}。持续 ${minutes} 分钟，到 ${moodTime(endsAt)} 结束。`
+  })
+  return result || "心情状态写入超时（锁被占用），没改成，稍后再试。"
 }
 
 function currentModelLine(): string {
@@ -1610,6 +1795,17 @@ function modelRulesText(): string {
   return chars.length > MODEL_RULES_MAX_CHARS
     ? `${chars.slice(0, MODEL_RULES_MAX_CHARS).join("")}\n（超出 ${MODEL_RULES_MAX_CHARS} 字上限，已截断）`
     : text
+}
+
+/** 系统提示词：看板「记忆 → 系统提示词」编辑；随 system prompt 注入，标签「系统提示词」 */
+function systemPromptDocText(): string {
+  const text = readText(SYSTEM_PROMPT_FILE).replace(/^\uFEFF/, "").trim()
+  if (!text) return ""
+  const chars = Array.from(text)
+  if (chars.length <= SYSTEM_PROMPT_MAX_CHARS) return text
+  const note = `\n（超出 ${SYSTEM_PROMPT_MAX_CHARS} 字上限，已截断）`
+  const keep = Math.max(0, SYSTEM_PROMPT_MAX_CHARS - Array.from(note).length)
+  return `${chars.slice(0, keep).join("")}${note}`
 }
 
 /** 操作规范正文：剥掉维护说明/标题，按 500 字硬上限截断（按码点算，别切断 emoji） */
@@ -3241,7 +3437,7 @@ async function tick(): Promise<void> {
     const hour = now.getHours()
     // 每日回顾
     if (hour >= c.world.reviewHour && state.lastReview !== today) {
-      sendTime(`【后台任务·每日回顾】${today} 快过完了，回头看看今天。今天的聊天记录在 ${CONV_DIR}，日记在 ${DIARY_DIR}。写日记、更新用户画像、清理到期心情；想改自我认知，写进 ${SELF_STAGING_REL}（明天 5 点会判要不要进正文），不要直接改正文。${openActivitiesLine()}`)
+      sendTime(`【后台任务·每日回顾】${today} 快过完了，回头看看今天。今天的聊天记录在 ${CONV_DIR}，日记在 ${DIARY_DIR}。写日记、更新用户画像；心情用 mood 工具维护（到期自动失效，不用手动清理），不要手改心情文档；想改自我认知，写进 ${SELF_STAGING_REL}（明天 5 点会判要不要进正文），不要直接改正文。${openActivitiesLine()}`)
       updateWorld((s) => { s.lastReview = today })
       return
     }
@@ -5015,6 +5211,7 @@ export default function (pi: ExtensionAPI) {
   rotateLog(LOG_FILE)
   ensureDirs()
   ensureOpsFile()
+  syncMoodDoc()
   writeSkillIndex()
   loadArchived()
   // 索引回填放到后台，不挡启动
@@ -5465,7 +5662,10 @@ export default function (pi: ExtensionAPI) {
     const isLocal = !!o.local && modelIdOf(ctx) === o.local
     // 配了本地模型时：只要当前不是本地，就按云端处理（第三个模型也算）
     const cloudActive = !!o.local && !isLocal
-    // 模型使用规范：和心情一样注入（identity/模型使用规范.md，硬上限 500 字）
+    // 系统提示词：看板「记忆 → 系统提示词」维护，和世界规则同走 system prompt（标签「系统提示词」）
+    const extraSys = systemPromptDocText()
+    if (extraSys && !prompt.includes(`\n${SYSTEM_PROMPT_MARK}\n`)) prompt = `${prompt}\n\n${SYSTEM_PROMPT_MARK}\n${extraSys}`
+    // 模型使用规范：和操作规范、系统提示词同一套注入（identity/模型使用规范.md，硬上限 500 字）
     const rules = modelRulesText()
     // 用整行匹配：模块正文里可能有 `### 化形表怎么认` 之类，裸 includes 会误判成已注入
     if (rules && !prompt.includes(`\n${MODEL_RULES_MARK}\n`)) prompt = `${prompt}\n\n${MODEL_RULES_MARK}\n${rules}`
@@ -6962,6 +7162,25 @@ export default function (pi: ExtensionAPI) {
         : hit ? `现在在线用 ${hit.label}，化形仍跟着模型走；切回本地或换到未登记厂商时会用 ${next}`
         : `现在是未登记厂商，马上生效：化形：${next}`
       return ok(`自选化形已设为「${next}」（全机所有会话统一）。${effect}。`)
+    },
+  })
+
+  if (CHANNEL !== "group") addTool(pi, {
+    name: "mood",
+    label: "Mood",
+    description: "维护自己的当前心情。identity/心情.md 只是自动生成的展示文档，不要手改；心情通过本工具维护，数据在 identity/心情.json。同一时间只有一个当前心情，到期自动失效。action: list=列出所有存在过的心情；set=启用一个已存在的心情（name + minutes）；new=新建并启用一个心情（name + effect + minutes）。",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["list", "set", "new"], description: "list=列出心情；set=启用已存在的心情；new=新建并启用心情" },
+        name: { type: "string", description: "心情名（set/new 必填，最多 30 字）" },
+        effect: { type: "string", description: "效果介绍：这个心情下的状态与行为倾向（new 必填，最多 200 字）" },
+        minutes: { type: "number", description: "持续分钟数（set/new 必填，整数，1~43200，最长 30 天）" },
+      },
+      required: ["action"],
+    },
+    async execute(_id: string, params: any) {
+      return ok(moodTool(params))
     },
   })
 

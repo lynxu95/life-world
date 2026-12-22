@@ -582,9 +582,12 @@ pre.log{margin:0;overflow:auto;border:1px solid var(--line);border-radius:12px;p
 #tab-memory .row-2{align-items:stretch}
 #tab-memory .row-2 > section{display:flex;flex-direction:column;height:540px;padding:20px 22px}
 #tab-memory .row-2 .results{flex:1;max-height:none;min-height:0}
-#tab-memory .row-2 .day-wrap{flex:1;min-height:0}
-#tab-memory .row-2 .day-wrap pre.log{height:100%;max-height:none}
-#tab-memory .row-2 .dates{max-height:100%}
+#tab-memory .sysprompt-panel textarea{flex:1;width:100%;min-height:0;height:auto;resize:none;font-family:var(--mono);font-size:12px;line-height:1.75;background:var(--panel-soft);padding:12px 13px}
+#tab-memory .diary-panel{display:flex;flex-direction:column;min-height:0;padding:20px 22px}
+#tab-memory .diary-panel .sec-head{margin-bottom:14px}
+#tab-memory .diary-panel .day-wrap{flex:1;min-height:0;grid-template-columns:190px minmax(0,1fr)}
+#tab-memory .diary-panel .day-wrap pre.log{height:clamp(300px,40vh,440px);max-height:none}
+#tab-memory .diary-panel .dates{max-height:clamp(300px,40vh,440px)}
 .results{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;max-height:420px;overflow:auto}
 .results li{position:relative;padding:11px 2px 11px 14px;border-bottom:1px solid var(--line);min-width:0}
 .results li::before{content:"";position:absolute;left:0;top:16px;width:2px;height:14px;border-radius:2px;background:var(--accent);opacity:.7}
@@ -780,6 +783,7 @@ section.now{border-radius:32px 32px 32px 12px}
 .sched-summary{border-radius:30px 12px 30px 30px}
 .star{border-radius:30px 30px 12px 12px}
 .log-wrap{border-radius:26px 26px 12px 12px}
+.diary-panel{border-radius:26px 26px 12px 12px}
 .rail>section{border-radius:20px 20px 20px 8px}
 .rail>section:nth-child(even){border-radius:20px 20px 8px 20px}
 #tab-ext .dash>main>section:nth-child(odd){border-radius:26px 26px 26px 8px}
@@ -903,13 +907,12 @@ section.now{border-radius:32px 32px 32px 12px}
   .sched-summary{grid-template-columns:1fr 1fr;gap:14px}
   .row-2{grid-template-columns:1fr}
   #tab-memory .row-2{display:flex;flex-direction:column}
-  #tab-memory .row-2 > section:nth-child(1){order:2}
-  #tab-memory .row-2 > section:nth-child(2){order:1}
   #tab-memory .row-2 > section{height:auto;min-height:0}
   #tab-memory .row-2 .results{max-height:420px}
-  #tab-memory .row-2 .day-wrap{flex:none;min-height:0}
-  #tab-memory .row-2 .day-wrap pre.log{height:360px;max-height:360px}
-  #tab-memory .row-2 .dates{max-height:180px}
+  #tab-memory .sysprompt-panel textarea{min-height:200px;height:230px;flex:none}
+  #tab-memory .diary-panel .day-wrap{flex:none;min-height:0}
+  #tab-memory .diary-panel .day-wrap pre.log{height:360px;max-height:360px}
+  #tab-memory .diary-panel .dates{max-height:180px}
   .brain-wrap{grid-template-columns:1fr}
   .brain-detail{border-left:0;border-top:1px solid rgba(164,192,222,.14);max-height:220px}
   #graph{height:400px}
@@ -942,7 +945,7 @@ section.now{border-radius:32px 32px 32px 12px}
   .page-meta{padding-bottom:2px;font-size:10.5px}
   section{padding:18px 17px;border-radius:18px}
   section.now{padding:20px 18px;border-radius:22px}
-  .sched-summary,.star,.log-wrap,.row-2>section,.rail>section,.rail>section:nth-child(even),
+  .sched-summary,.star,.log-wrap,.diary-panel,.row-2>section,.rail>section,.rail>section:nth-child(even),
   #tab-ext .dash>main>section:nth-child(odd),#tab-ext .dash>main>section:nth-child(even){border-radius:18px}
   .tiles{grid-template-columns:repeat(2,1fr)}
   .tile:nth-child(3){border-left:0}
@@ -951,7 +954,9 @@ section.now{border-radius:32px 32px 32px 12px}
   .tile .v{font-size:21px}
   .sessions{grid-template-columns:1fr}
   .day-wrap{grid-template-columns:1fr}
+  #tab-memory .diary-panel .day-wrap{grid-template-columns:1fr}
   .day-wrap .dates{flex-direction:row;max-height:none;overflow-x:auto;padding-bottom:4px}
+  #tab-memory .diary-panel .dates{flex-direction:row;max-height:none;overflow-x:auto;padding-bottom:4px}
   .dates button{flex:0 0 auto}
   .health-grid{grid-template-columns:1fr 1fr}
   .side:has(.brand){flex-wrap:wrap;row-gap:8px}
@@ -1379,19 +1384,30 @@ section.now{border-radius:32px 32px 32px 12px}
               </div>
               <ul class="results" id="results"></ul>
             </section>
-            <section>
+            <section class="sysprompt-panel">
               <div class="sec-head">
-                <h2>日记 / 某天</h2>
+                <h2>系统提示词</h2>
                 <span class="spacer"></span>
-                <span class="muted" id="day-label">选一天</span>
-                <button id="today" class="ghost">今天</button>
+                <span class="muted" id="sysprompt-count">0 / 4000</span>
+                <button class="primary" id="sysprompt-save" disabled>保存</button>
               </div>
-              <div class="day-wrap">
-                <div class="dates" id="dates"></div>
-                <pre class="log" id="day-content">（左侧选一天，或点「今天」）</pre>
-              </div>
+              <div class="hint" style="margin-top:0;margin-bottom:10px">随系统提示词注入，标签「系统提示词」，和世界规则一起生效；保存后下一轮生效。会作用于所有会话（含群聊与云端），别放私密内容。</div>
+              <textarea id="sysprompt-text" rows="12" spellcheck="false" placeholder="写要注入系统提示词的内容；留给只认 system 注入的功能约定…"></textarea>
+              <div class="row" style="margin-top:8px"><span class="muted" id="sysprompt-hint"></span></div>
             </section>
           </div>
+          <section class="diary-panel">
+            <div class="sec-head">
+              <h2>日记 / 某天</h2>
+              <span class="spacer"></span>
+              <span class="muted" id="day-label">选一天</span>
+              <button id="today" class="ghost">今天</button>
+            </div>
+            <div class="day-wrap">
+              <div class="dates" id="dates"></div>
+              <pre class="log" id="day-content">（左侧选一天，或点「今天」）</pre>
+            </div>
+          </section>
         </main>
       </div>
     </div>
@@ -2394,7 +2410,7 @@ function renderNow(d) {
   const mm = d.modelMode
   const fresh = mm && Date.now() - Date.parse(mm.updated || 0) < 90_000
   $("now-mode").textContent = fresh ? `当前：${modeLabel(mm.mode)}` : "当前：未知"
-  $("now-mood").textContent = d.mood || "（没有记录）"
+  $("now-mood").textContent = d.mood || "平静（当前没有设定心情）"
   const list = Array.isArray(d.sessions) ? d.sessions : []
   if (!list.length) {
     $("now-last").textContent = "（没有活跃会话）"
@@ -2727,6 +2743,58 @@ async function search() {
 }
 $("search").onclick = search
 $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") search() })
+
+// 系统提示词：编辑 identity/系统提示词.md，随 system prompt 注入
+let sysPromptHintTimer = 0
+let sysPromptLoaded = false
+function updateSysPromptCount() {
+  const el = $("sysprompt-text"), cnt = $("sysprompt-count")
+  if (!el || !cnt) return
+  const max = Number(el.dataset.max || 4000)
+  const n = Array.from(el.value || "").length
+  cnt.textContent = `${n} / ${max}`
+  cnt.style.color = n > max ? "var(--bad)" : ""
+}
+async function loadSystemPrompt() {
+  try {
+    const d = await getJson("/api/system-prompt")
+    const el = $("sysprompt-text")
+    if (!el) return
+    el.dataset.max = String(d.maxChars || 4000)
+    if (!el.dataset.touched) el.value = d.text || ""
+    sysPromptLoaded = true
+    const btn = $("sysprompt-save")
+    if (btn) btn.disabled = false
+    updateSysPromptCount()
+  } catch (e) { const h = $("sysprompt-hint"); if (h) h.textContent = "读取失败：" + e.message }
+}
+$("sysprompt-text")?.addEventListener("input", () => {
+  const el = $("sysprompt-text")
+  if (el) el.dataset.touched = "1"
+  updateSysPromptCount()
+  const h = $("sysprompt-hint"); if (h) h.textContent = ""
+})
+$("sysprompt-save")?.addEventListener("click", async () => {
+  const btn = $("sysprompt-save"), hint = $("sysprompt-hint"), el = $("sysprompt-text")
+  if (!btn || !hint || !el) return
+  if (!sysPromptLoaded) { hint.textContent = "还没加载到系统提示词，稍等再保存"; return }
+  const max = Number(el.dataset.max || 4000)
+  const n = Array.from(el.value || "").length
+  if (n > max) { hint.textContent = `太长了（${n}/${max} 字），先精简一下`; return }
+  btn.disabled = true
+  const old = btn.textContent
+  btn.textContent = "保存中…"
+  hint.textContent = ""
+  const r = await postJson("/api/system-prompt", { text: el.value }).catch(() => null)
+  btn.disabled = false
+  btn.textContent = old
+  if (!r || !r.ok) { hint.textContent = (r && r.msg) || "保存失败，稍后再试"; return }
+  el.value = el.value.replace(/\r\n?/g, "\n").replace(/\s+$/, "")
+  updateSysPromptCount()
+  hint.textContent = r.msg || "已保存，下一轮生效"
+  clearTimeout(sysPromptHintTimer)
+  sysPromptHintTimer = setTimeout(() => { hint.textContent = "" }, 4000)
+})
 
 async function loadDates() {
   try {
@@ -3194,7 +3262,7 @@ function drawOrbitTrails(ctx, proj, w, h, fitK, focus, focusMix) {
     ctx.restore()
   }
 }
-// 到父星的细虚线：待沉淀/存档挂在「我是谁」上，心情·存档挂在「心情」上
+// 到父星的细虚线：待沉淀/存档挂在「我是谁」上
 function drawSatelliteTethers(ctx, idx, proj, focus, focusMix) {
   if (!BRAIN.filters.doc || !BRAIN.showEdges) return
   BRAIN.nodes.forEach((node, i) => {
@@ -3904,7 +3972,7 @@ if (boardSave) boardSave.onclick = async () => {
   if (el) el.addEventListener("input", () => { boardTouched = true })
 })
 
-loadOverview(); loadDates(); loadLog(); loadBrain(); loadDay(dayOfLocal())
+loadOverview(); loadSystemPrompt(); loadDates(); loadLog(); loadBrain(); loadDay(dayOfLocal())
 loadHealth(); loadPlan(); loadSubs(); loadActivity(); loadEvents(); loadNowImps(); bindQuick()
 setInterval(loadOverview, 10000)
 setInterval(loadLog, 15000)

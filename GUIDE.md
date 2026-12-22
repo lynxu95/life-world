@@ -43,7 +43,7 @@
 | 翻更早的事 | 「还记得上个月那件事吗」→ `memory_search` / `memory_day` / `memory_timeline` |
 | 安排今天 / 提醒 | 「你打算做什么」「X 点提醒我」→ `plan_next`；想每隔几分钟回来看 → `heartbeat`；要「一直陪着」→ `heartbeat({ continuous: true })`（很费 token，需明确确认） |
 | 看它在忙什么 | `check_alarm` |
-| 写日记 / 记心情 | 每天回顾写 `diary/`、更新 `identity/心情.md` |
+| 写日记 / 记心情 | 每天回顾写 `diary/`；心情用 `mood` 工具（list / set / new），`identity/心情.md` 自动生成展示 |
 | 技能 | `skills/own`（自制）/ `skills/downloaded`（下载）；`skill_list` / `skill_read` / `skill_run` / `skill_toggle` |
 | MCP | `~/.pi/agent/mcp.json` 配的 MCP 在 qq/群、home、子代理和 cli 终端可用（默认 codemode/tool-search 懒加载；`direct` 会多等约 10 秒）；api 网关不加载 |
 | 看板 | 会话 / 模型 / 日程 / 用量 / 记忆星图 / 日记 / 日志 / 快照 |
@@ -134,7 +134,7 @@ perceive({ path: "tmp/xxx.mp4", question: "这段视频讲了什么" })
 ~/.local/share/life-world/bin/lwctl board status
 ```
 
-- 页面：概览（她此刻 / 会话与子代理 / 今日 / 用量 / 事件 / 模型 / 快捷操作 / 健康）、日程（时间线 / 心跳 / 日志）、记忆（星图 / 印象墙 / 检索 / 日记）、扩展功能（抽屉 / 心跳关怀 / Home Assistant / 网关 / 余波 / 化形）；深浅双主题、星尘/聚光/入场动效（`prefers-reduced-motion` 自动降级）与手机底部导航。
+- 页面：概览（她此刻·当前心情 / 会话与子代理 / 今日 / 用量 / 事件 / 模型 / 快捷操作 / 健康）、日程（时间线 / 心跳 / 日志）、记忆（星图 / 印象墙 / 检索 + 系统提示词编辑 / 日记单独一行）、扩展功能（抽屉 / 心跳关怀 / Home Assistant / 网关 / 余波 / 化形）；深浅双主题、星尘/聚光/入场动效（`prefers-reduced-motion` 自动降级）与手机底部导航。
 - 默认只绑本机；改 `0.0.0.0` 后局域网内可访问。
 - 监听地址 / 端口写在 `life-world.json` 的 `board` 段，环境变量 `LW_BOARD_HOST` / `LW_BOARD_PORT` 优先级更高。
 
