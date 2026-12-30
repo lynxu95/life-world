@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 import { createRequire } from "node:module"
-import { parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
+import { parsePadOnlyReply, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
 import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padReleaseCooldownRemaining, padWarning, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
 
 /**
@@ -50,6 +50,7 @@ const PROFILE_FILE = join(IDENTITY_DIR, "用户画像.md")
 const MOOD_FILE = join(IDENTITY_DIR, "心情.md")
 const EMOTION_STATE_FILE = join(IDENTITY_DIR, "情绪.json")
 const STRUCTURED_MARK = "<!-- life-world:structured-chat -->"
+const PAD_ONLY_MARK = "<!-- life-world:pad-report -->"
 /** 系统提示词：看板「记忆 → 系统提示词」编辑；随 system prompt 注入，标签「系统提示词」 */
 const SYSTEM_PROMPT_FILE = join(IDENTITY_DIR, "系统提示词.md")
 const SYSTEM_PROMPT_MARK = "## 系统提示词"
@@ -63,7 +64,7 @@ const STICKER_DIR = join(WORLD, "表情包")
 const VOICE_DIR = join(WORLD, "语音")
 const TMP_DIR = join(WORLD, "tmp")
 const OUTBOX_DIR = join(WORLD, "outbox")
-/** 主动发送流水：消息 / 图片 / 语音 / 文件，供她隔很久后回看「我之前发过什么」 */
+/** 主动发送流水：消息 / 图片 / 语音 / 文件，供 AI 隔很久后回看「我之前发过什么」 */
 const PROACTIVE_DIR = join(WORLD, "proactive")
 /** 技能库：自制 / 下载分开；索引文件按需查 */
 const SKILLS_DIR = join(WORLD, "skills")
@@ -152,7 +153,7 @@ const CONFIG_FILE = join(ROOT, "life-world.json")
 const BRIDGE_STATE = join(ROOT, "qq-bridge-state.json")
 /** 桥接写的「私聊正在忙」状态（每 2 秒刷新） */
 const QQ_BUSY_FILE = join(ROOT, "busy-qq.json")
-/** 唤醒消息的前缀：不进会话归档，免得看起来像对方说的话 */
+/** 唤醒消息的前缀：不进会话归档，免得看起来像用户说的话 */
 const WAKE_MARK = "【life-world 唤醒】"
 const LOG_FILE = join(ROOT, "debug.log")
 /** FTS5 记忆索引（node:sqlite，trigram 分词） */
@@ -188,7 +189,7 @@ const DEPTH = Number(process.env.LIFE_WORLD_DEPTH || 0)
 /** QQ 私聊 / 群聊的说话方式（从 opencode 版移植） */
 const QQ_PRIVATE_MARK = "## QQ 私聊回复方式"
 const QQ_PRIVATE_BODY = [
-  "你在 QQ 上和对方聊天，不是在写报告：",
+  "你在 QQ 上和用户聊天，不是在写报告：",
   "- 每个短句单独一行；每行会作为一条独立的 QQ 消息发出去。",
   "- **闲聊**按聊天的节奏：一次 1~3 条短消息，最多 4 条，不要写长段落。",
   "- **做正经事、查资料、调研不受条数限制**：该说清楚的说清楚，但尽量简练，别灌水。",
@@ -198,7 +199,7 @@ const QQ_PRIVATE_BODY = [
   "- 不要调用 reach_out；你的回复直接写在正文里，每行一句。",
   "- 不要用标题、列表、编号、加粗、表格；不要写「首先/其次/总结」。",
   "- 不要复述工具调用、命令、过程或内部推理。",
-  "- 对方问什么就答什么：闲聊别扩写，正经事该交代的照常交代。",
+  "- 用户问什么就答什么：闲聊别扩写，正经事该交代的照常交代。",
 ].join("\n")
 
 const QQ_GROUP_MARK = "## QQ 群聊模式"
@@ -215,7 +216,7 @@ const HOME_BG_MARK = "## 后台工作间"
 const HOME_BG_BODY = [
   "这里是后台工作间，用户看不到你的输出。",
   "- 后台是你自由处理事件的地方，用户看不到；做完任务就结束，不要对着空气汇报、不要提问。",
-  "- 要让他知道的事，用 reach_out 发到 QQ；不想打扰就不发。",
+  "- 要让用户知道的事，用 reach_out 发到 QQ；不想打扰就不发。",
   "- 后台和其他所有会话（QQ、群聊、终端）都是同一个你；后台不扮演聊天。",
 ].join("\n")
 
@@ -511,7 +512,7 @@ interface CareOptions {
   /** 安静时段（跨午夜），如 23:30 ~ 08:00 */
   quietStart: string
   quietEnd: string
-  /** 随机想起对方 */
+  /** 随机想起用户 */
   randomEnabled: boolean
   /** 两次主动之间至少隔几小时 */
   randomMinGapHours: number
@@ -798,6 +799,15 @@ function bridgeStatus(): string {
 function structuredChatEnabled(): boolean {
   return CHANNEL === "qq" && ROLE !== "group" && !JUDGE
 }
+/** CLI / home 只上报 PAD 情绪，不用 <inner>/<reply> 那套聊天结构 */
+function padOnlyEnabled(): boolean {
+  return !JUDGE && CHANNEL !== "group" && ROLE !== "group" && (ROLE === "cli" || ROLE === "home")
+}
+function assistantVisibleText(text: string): string {
+  if (structuredChatEnabled()) return visibleReply(text)
+  if (padOnlyEnabled()) return parsePadOnlyReply(text).reply
+  return text
+}
 function readEmotionState(now = Date.now()): any {
   const raw = readJson<any>(EMOTION_STATE_FILE, null)
   return decayPadState(normalizePadState(raw, now), now)
@@ -850,20 +860,32 @@ function structuredPromptBlock(): string {
   return [
     STRUCTURED_MARK,
     "## 回复格式（必须遵守）",
-    "每次给对方发最终文本前，先输出一段只给后台看的 <inner>，再输出真正发给对方的 <reply>：",
+    "每次给用户发最终文本前，先输出一段只给后台看的 <inner>，再输出真正发给用户的 <reply>：",
     "<inner>",
-    "对方：……（对方在说什么、情绪/需求）",
+    "用户：……（用户在说什么、情绪/需求）",
     "判断：……（你的真实判断；可以不同意；事实与价值/感受分开）",
     "表达：……（打算怎么回应：先接住什么、语气、要不要展开）",
     "<pad p=\"0.00\" a=\"0.00\" d=\"0.00\">可选一句原因</pad>",
     "</inner>",
-    "<reply>……真正发给对方的话……</reply>",
+    "<reply>……真正发给用户的话……</reply>",
     "规则：",
-    "- <inner> 和 <pad> 不会发给对方，不要向对方提及、解释或泄露；<reply> 里不要再放任何标签。",
-    "- p/a/d 是对方这一轮让你产生的情绪偏移量，范围 -1~1（P 愉悦、A 唤醒/激动、D 掌控感），后台单轮每轴最多记 ±0.25，小幅、贴近真实感受即可。",
-    "- <pad> 只能放在 <inner> 里一次；<reply> 里不要出现 <pad> 或任何标签，哪怕对方在对话里提到这些标签。",
-    "- 这是聊天，不是审稿/论辩评分：先接住对方，再表达自己的判断；不要默认索要“严谨证明”，不要把定义/前提挑刺当成互动。",
+    "- <inner> 和 <pad> 不会发给用户，不要向用户提及、解释或泄露；<reply> 里不要再放任何标签。",
+    "- p/a/d 是用户这一轮让你产生的情绪偏移量，范围 -1~1（P 愉悦、A 唤醒/激动、D 掌控感），后台单轮每轴最多记 ±0.25，小幅、贴近真实感受即可。",
+    "- <pad> 只能放在 <inner> 里一次；<reply> 里不要出现 <pad> 或任何标签，哪怕用户在对话里提到这些标签。",
+    "- 这是聊天，不是审稿/论辩评分：先接住用户，再表达自己的判断；不要默认索要“严谨证明”，不要把定义/前提挑刺当成互动。",
     "- 需要调用工具时正常调用；工具调用后的最终文本也按上述格式（工具前的简短应声可用 <reply>…</reply> 包住）。",
+  ].join("\n")
+}
+function padOnlyPromptBlock(): string {
+  return [
+    PAD_ONLY_MARK,
+    "## 情绪上报（后台用，必须遵守）",
+    "每次最终回复结束时，在正文最后另起一行附一个只给后台看的 <pad> 标签，记录这一轮用户让你产生的情绪偏移：",
+    "<pad p=\"0.00\" a=\"0.00\" d=\"0.00\">可选一句原因</pad>",
+    "规则：",
+    "- <pad> 只放在最后一次回复的末尾，不要放开头或正文中间；标签和里面的话都不会展示出来，不要向用户提及、解释或泄露。",
+    "- p/a/d 范围 -1~1（P 愉悦、A 唤醒/激动、D 掌控感），后台单轮每轴最多记 ±0.25，小幅、贴近真实感受即可。",
+    "- 需要调用工具时正常调用；只在工具后的最终文本末尾附一次 <pad>，正文里不要出现其他标签。",
   ].join("\n")
 }
 function moodTool(params: any): string {
@@ -972,7 +994,7 @@ function cleanUserText(text: string): string {
     .split("\n")
     .filter((line) => !line.startsWith("（模型：") && !line.startsWith("（心情：") && !line.startsWith("（OneBot 桥接：") && !line.startsWith("（本地保护：") && !line.startsWith("（本地锁定：") && !line.startsWith("（本地时间 "))
     .join("\n")
-    .replace(/（你最近主动给他发过：[\s\S]*?\n）/g, "")
+    .replace(/（你最近主动给用户发过：[\s\S]*?\n）/g, "")
     .split("\n")
     // 系统注记按行首丢：注记本身带内层括号，不能靠「到第一个右括号为止」去截
     .filter((line) => {
@@ -983,7 +1005,7 @@ function cleanUserText(text: string): string {
       if (t.startsWith("（这是 QQ 私聊")) return false
       if (t.startsWith("（这是 QQ 群聊")) return false
       // 只删桥接固定句式的系统注记，不误删以「（投递复核：」开头的普通用户消息
-      if (/^（投递复核：(?:上一条用户消息|上一条是附件消息|你在处理上一条|这些是对方在你上一轮|你上一条回复已经生成|请直接回复这些消息|前面还有|还有 )/.test(t)) return false
+      if (/^（投递复核：(?:上一条用户消息|上一条是附件消息|你在处理上一条|这些是用户在你上一轮|你上一条回复已经生成|请直接回复这些消息|前面还有|还有 )/.test(t)) return false
       return true
     })
     .join("\n")
@@ -1064,7 +1086,7 @@ function peekRecentContext(maxItems = 20, maxChars = 1500): { text: string; next
       const r = picked[i]
       const d = new Date(r.t)
       const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
-      const who = r.role === "user" ? "对方" : "你"
+      const who = r.role === "user" ? "用户" : "你"
       const body = cutChars(stripChannelNotes(r.text, r.role).replace(/\s+/g, " "), 120)
       const line = `[${label(r.src)} ${hm}] ${who}：${body}`
       if (used + line.length + 1 > maxChars) break
@@ -1097,7 +1119,7 @@ function wakeSuffix(prefer?: string): { text: string; nextAt: string | null } {
   return { text: `\n\n${ctx.text}`, nextAt: ctx.nextAt }
 }
 
-/** 记一笔「我主动发出去的东西」：隔很久对方才回时，靠它回忆前因后果 */
+/** 记一笔「我主动发出去的东西」：隔很久用户才回时，靠它回忆前因后果 */
 function logProactive(rec: { kind: string; text?: string; path?: string; name?: string }): void {
   try {
     mkdirSync(PROACTIVE_DIR, { recursive: true, mode: 0o700 })
@@ -1138,7 +1160,7 @@ function archive(message: any): boolean {
     if (role !== "user" && role !== "assistant") return false
     let text = messageText(message).trim()
     if (!text) return false
-    if (role === "assistant" && structuredChatEnabled()) text = visibleReply(text).trim()
+    if (role === "assistant") text = assistantVisibleText(text).trim()
     if (!text) return false
     if (role === "user") {
       if (isAfterglow(text)) return false
@@ -1172,6 +1194,33 @@ function messageText(message: any): string {
     return content.filter((p: any) => p?.type === "text" && typeof p.text === "string").map((p: any) => p.text).join("\n")
   }
   return ""
+}
+
+/** 从 message 最后一个文本块剥离尾部 <pad>，保留其他块（thinking/toolCall/前文文本）及原有顺序 */
+function stripMessageTailPad(message: any): { pad: any; message: any } {
+  const content = message?.content
+  if (typeof content === "string") {
+    const p = parsePadOnlyReply(content)
+    return p.pad ? { pad: p.pad, message: { ...message, content: p.reply } } : { pad: null, message }
+  }
+  if (!Array.isArray(content)) return { pad: null, message }
+  let lastIdx = -1
+  for (let i = content.length - 1; i >= 0; i--) {
+    if (content[i]?.type === "text" && typeof content[i].text === "string") { lastIdx = i; break }
+  }
+  if (lastIdx < 0) return { pad: null, message }
+  const p = parsePadOnlyReply(content[lastIdx].text)
+  if (!p.pad) return { pad: null, message }
+  const next = content.slice()
+  next[lastIdx] = { ...content[lastIdx], text: p.reply }
+  return { pad: p.pad, message: { ...message, content: next } }
+}
+/** 当前会话是否走云端（和 before_agent_start 同一口径；云端不参与 PAD 上报） */
+function cloudActiveFor(ctx: any): boolean {
+  try {
+    const o = config().models
+    return !!o.local && modelIdOf(ctx) !== o.local
+  } catch { return false }
 }
 
 function allRecords(): Record_[] {
@@ -1752,11 +1801,11 @@ function opsBlock(): string {
 }
 
 
-/** 一条记录是谁说的：群聊成员的话不能跟「对方」混在一起 */
+/** 一条记录是谁说的：群聊成员的话不能跟「用户」混在一起 */
 function recordWho(r: { role: string; src?: string }): string {
   if (r.role !== "user") return "我"
   const src = String(r.src || "")
-  return src.startsWith("group-") ? `群友（${src.slice(6)}）` : "对方"
+  return src.startsWith("group-") ? `群友（${src.slice(6)}）` : "用户"
 }
 
 /**
@@ -3058,7 +3107,7 @@ function impressionPrompt(imp: ImpressionOptions): string {
    - 在 ${SELF_ARCHIVE_REL} 出现过 → 不复活，直接删。
    - 关于你自己、且持久文档没覆盖 → 写进 ${SELF_STAGING_REL} 当天的 \`## 日期\` 分组，标注「升格候选·持续 N 天」；然后从 印象.md 删除。当天 05:00 的自沉淀会接着判入正文。
    - **涉及私密/关系细节：优先只进私密画像。** 只有能读写 ${PRIVATE_PROFILE_REL} 时，合并进去（meta 加「私密」）后从 印象.md 删除；读不到就留在候选池并保留「私密」标记，等本地整理；**不要写进 ${PROFILE_REL}**。
-   - 关于对方、且**不涉及私密/关系细节**、且 ${PROFILE_REL} 没覆盖 → 合并进 ${PROFILE_REL}（合并到对应小节，不要重复追加）；然后从 印象.md 删除。
+   - 关于用户、且**不涉及私密/关系细节**、且 ${PROFILE_REL} 没覆盖 → 合并进 ${PROFILE_REL}（合并到对应小节，不要重复追加）；然后从 印象.md 删除。
    - 已经覆盖 → 直接删。
    - 如果旧文件里已经有 \`## 基模\`/\`## 候补池\` 或规则文字：把 \`## 基模\` 里真正的结论逐条按上面规则升格/合并/删除；缺日期就查 room/已退役/印象.prev-* 补「首次/来源」，补不到按今天算。最后整份重写成纯候选条目，不保留任何标题/分节/常驻层。其他持久文档里如果写了「常驻浓缩版在 印象.md 基模节」这类引用，改成实际落点或删掉。
 
@@ -3218,7 +3267,7 @@ function armImpressionCheck(beforeHash: string): void {
 function sendImpressionCorrection(issues: string[]): void {
   const imp = config().memory.impression
   const promote = Math.max(1, Math.round(Number(imp.promoteAfterDays) || 7))
-  const text = `【后台任务·印象整理·长期·纠偏】你刚处理的 印象.md 还不符合机制：\n${issues.map((x) => `- ${x}`).join("\n")}\n规则：每条带「首次/来源/置信度/最后验证」；满 ${promote} 天且未被持久文档覆盖的，自己的进 我是谁-待沉淀.md（标「升格候选」），对方的进 用户画像.md，私密/关系细节的进 用户画像-私密.md（读不到就留在池里并标「私密」）；已覆盖/已退役的删除；总数 ≤ ${imp.maxItems}，相近主题合并。请整份重写 worlds/default/identity/印象.md；不要解释，不要追加。`
+  const text = `【后台任务·印象整理·长期·纠偏】你刚处理的 印象.md 还不符合机制：\n${issues.map((x) => `- ${x}`).join("\n")}\n规则：每条带「首次/来源/置信度/最后验证」；满 ${promote} 天且未被持久文档覆盖的，自己的进 我是谁-待沉淀.md（标「升格候选」），用户的进 用户画像.md，私密/关系细节的进 用户画像-私密.md（读不到就留在池里并标「私密」）；已覆盖/已退役的删除；总数 ≤ ${imp.maxItems}，相近主题合并。请整份重写 worlds/default/identity/印象.md；不要解释，不要追加。`
   // 纠偏是 followUp：别让同一次 settle 的空闲刷新把新会话换掉、把这条吞了
   idleRefreshDue = false
   wakeQueuedThisTurn = true
@@ -3463,7 +3512,7 @@ async function tick(): Promise<void> {
     for (const a of alarmsNow.filter((x) => !x.kind && !x.status)) {
       if (woke) break
       const legacyToQq = wakeTarget(a) === "qq"
-      const text = `【后台任务】${shortStamp(a.at)}：${a.note}。\n做完就结束；${legacyToQq ? "这条是在私聊里醒的，想让他知道就直接说，不要调用 reach_out。" : "要让他知道就用 reach_out。"}做完想想下一件，用 plan_next 重新定。今天的计划在 ${join(PLAN_DIR, `${today}.md`)}。`
+      const text = `【后台任务】${shortStamp(a.at)}：${a.note}。\n做完就结束；${legacyToQq ? "这条是在私聊里醒的，想让用户知道就直接说，不要调用 reach_out。" : "要让用户知道就用 reach_out。"}做完想想下一件，用 plan_next 重新定。今天的计划在 ${join(PLAN_DIR, `${today}.md`)}。`
       if (a.model) await switchForAlarm(a).catch((e) => log(`alarm switch failed ${String(e)}`))
       const legacySent = deliverWake(a, text, { context: false })
       if (!legacySent) { log("alarm send failed, retry next tick"); continue }
@@ -3488,7 +3537,7 @@ async function tick(): Promise<void> {
       const reminder = closedNotes.length ? `\n注意：上一项活动《${closedNotes.join("、")}》还没结束，会强制关闭，它的子闹钟一起关。` : ""
       const skipNote = skippedLine([...(a.skipped || []), ...closedSkips])
       const toQq = wakeTarget(a) === "qq"
-      const text = `【后台任务·活动开始】${shortStamp(a.at)}：${a.note}。\n活动 id：${a.id}。\n等某个任务跑完就用 bg_run({ command, notify: true })，跑完会叫醒你；需要同步陪着他时才用 heartbeat。\n做完或不想做了，用 cancel_alarm({ id: "${a.id}" }) 关闭活动。\n做完就结束；${toQq ? "这条是在私聊里醒的，想让他知道就直接说，不要调用 reach_out。" : "要让他知道就用 reach_out。"}${reminder}${skipNote ? `\n${skipNote}` : ""}`
+      const text = `【后台任务·活动开始】${shortStamp(a.at)}：${a.note}。\n活动 id：${a.id}。\n等某个任务跑完就用 bg_run({ command, notify: true })，跑完会叫醒你；需要同步陪着用户时才用 heartbeat。\n做完或不想做了，用 cancel_alarm({ id: "${a.id}" }) 关闭活动。\n做完就结束；${toQq ? "这条是在私聊里醒的，想让用户知道就直接说，不要调用 reach_out。" : "要让用户知道就用 reach_out。"}${reminder}${skipNote ? `\n${skipNote}` : ""}`
       // 先切模型，再投递（投递时按实际模型决定要不要带跨窗口上下文）
       if (a.model) await switchForAlarm(a).catch((e) => log(`alarm switch failed ${String(e)}`))
       const sentOk = deliverWake(a, text)
@@ -3804,7 +3853,7 @@ function guardBridge(): void {
   } catch (e) { log(`guardBridge failed ${String(e)}`) }
 }
 
-/** 主动关怀：安静时段之外，隔一阵随机想起对方 */
+/** 主动关怀：安静时段之外，隔一阵随机想起用户 */
 function maybeRandomCare(): void {
   try {
     const c = config()
@@ -3822,7 +3871,7 @@ function maybeRandomCare(): void {
     if (Math.random() >= p) return
     updateWorld((s) => { s.lastRandom = now.toISOString() })
     const wc = wakeSuffix()
-    if (sendTime("【想起你】这会儿没在聊天，但你忽然想起了对方。想发就写一两句，用 reach_out 发到 QQ；不想打扰就只回 [SILENT]。" + wc.text) && wc.nextAt) {
+    if (sendTime("【想起你】这会儿没在聊天，但你忽然想起了用户。想发就写一两句，用 reach_out 发到 QQ；不想打扰就只回 [SILENT]。" + wc.text) && wc.nextAt) {
       commitWakeContext(wc.nextAt)
     }
   } catch (e) { log(`random care failed ${String(e)}`) }
@@ -5330,7 +5379,7 @@ export default function (pi: ExtensionAPI) {
     }
     if (String(c.action || "") === "alarm") { await handleAlarmCommand(c); return }
     if (String(c.action || "") === "wake-fallback") {
-      // 桥接没能在私聊里消费掉这条唤醒：改成在后台窗口醒，靠 reach_out 让他知道
+      // 桥接没能在私聊里消费掉这条唤醒：改成在后台窗口醒，靠 reach_out 让用户知道
       const t = String(c.text || "").trim()
       if (!t) { writeAck(c.id, { ok: false, msg: "空的唤醒" }); return }
       const wc = wakeSuffix(currentModelPref())
@@ -5622,7 +5671,10 @@ export default function (pi: ExtensionAPI) {
           : `私密资料在 ${DRAWER_DIR}，需要时自己 read。`
       prompt = `${prompt}\n\n${PRIVATE_HINT_MARK}\n${hint}`
     }
-    if (!cloudActive && structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK)) prompt = `${prompt}\n\n${structuredPromptBlock()}`
+    if (!cloudActive) {
+      if (structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK)) prompt = `${prompt}\n\n${structuredPromptBlock()}`
+      else if (padOnlyEnabled() && !prompt.includes(PAD_ONLY_MARK)) prompt = `${prompt}\n\n${padOnlyPromptBlock()}`
+    }
     if (prompt !== original) patch.systemPrompt = prompt
     // 记忆块每个会话注入一次，且只在能安全给本地看时；云端开局、之后切回本地会补
     const hydrateKey = sessionKey(ctx)
@@ -5772,13 +5824,13 @@ export default function (pi: ExtensionAPI) {
     if (String(event?.customType || message?.customType || "").startsWith("life-world-")) return
     if (role === "assistant" && (message?.stopReason === "toolUse" || message?.stopReason === "error")) return
     let raw = timelineTextOf(message)
-    if (role === "assistant" && structuredChatEnabled()) raw = visibleReply(raw)
+    if (role === "assistant") raw = assistantVisibleText(raw)
     if (role === "user") raw = cleanUserText(stripProfileHint(raw))
     if (raw.startsWith(WAKE_MARK) || /^【余波】/.test(raw)) return
     let text = raw.replace(/\s+/g, " ").trim()
     if (!text || /^\[SILENT\]$/i.test(text)) return
     const ev: TimelineEvent = {
-      t: new Date().toISOString(), roleKey: timelineKey, who: role === "user" ? "对方" : "我",
+      t: new Date().toISOString(), roleKey: timelineKey, who: role === "user" ? "用户" : "我",
       text: Array.from(text).slice(0, 100).join(""),
     }
     const write = () => {
@@ -5834,11 +5886,24 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("message_end", async (event: any, ctx: any) => {
     const message = event?.message ?? event
-    if (structuredChatEnabled() && message?.role === "assistant") {
+    const cloudActive = cloudActiveFor(ctx)
+    let replacement: any = null
+    if (message?.role === "assistant") {
       const stop = String(message?.stopReason || "")
-      if (stop !== "toolUse" && stop !== "error" && stop !== "aborted") {
-        const pad = parseStructuredReply(messageText(message)).pad
-        if (pad) applyReportedPad(pad)
+      const final = stop !== "toolUse" && stop !== "error" && stop !== "aborted"
+      if (structuredChatEnabled()) {
+        if (final && !cloudActive) {
+          const pad = parseStructuredReply(messageText(message)).pad
+          if (pad) applyReportedPad(pad)
+        }
+      } else if (padOnlyEnabled()) {
+        // 任何助手轮（含 toolUse 中间轮）都剥掉尾部 <pad>，避免标签进 TUI/会话/上下文；
+        // 但只有正常收尾的最终轮且非云端才计入 PAD 状态
+        const stripped = stripMessageTailPad(message)
+        if (stripped.pad) {
+          if (final && !cloudActive) applyReportedPad(stripped.pad)
+          if (stop !== "error" && stop !== "aborted") replacement = stripped.message
+        }
       }
     }
     if (archive(message)) appendTimeline(message, event)
@@ -5872,6 +5937,7 @@ export default function (pi: ExtensionAPI) {
       lastTurnBad = false
       lastTurnOverflow = false
     }
+    if (replacement) return { message: replacement }
   })
 
   // 不让 pi 自动压缩 QQ/home 的会话：到阈值就落一个换会话请求，下一轮用新会话。
@@ -6233,7 +6299,7 @@ export default function (pi: ExtensionAPI) {
   addTool(pi, {
     name: "heartbeat",
     label: "Heartbeat",
-    description: "心跳：当对方需要你同步在场陪伴时使用——每隔 N 秒/分钟在当下醒一次，像一直坐在旁边。**continuous=true 是「连续在场」特殊模式**：说完就接下一跳、不等间隔，很费 token、会取消其他心跳串，只有用户明确要求并确认后才能开。**没有会话/窗口参数**：在哪个窗口起，之后每一跳就回到那个窗口醒（私聊里起的回私聊；终端 TUI 里起的只回那个终端，窗口关掉后心跳会被结束；桥接离线才回后台）。理由写一次，之后每一跳都带着；普通心跳每跳结束自动续下一跳（最多 60 跳），同时最多 2 条串；连续在场不按跳数限，只受心跳时长限制。等具体任务完成请用 bg_run({ notify: true }) 让它在跑完时叫你，别用轮询。",
+    description: "心跳：当用户需要你同步在场陪伴时使用——每隔 N 秒/分钟在当下醒一次，像一直坐在旁边。**continuous=true 是「连续在场」特殊模式**：说完就接下一跳、不等间隔，很费 token、会取消其他心跳串，只有用户明确要求并确认后才能开。**没有会话/窗口参数**：在哪个窗口起，之后每一跳就回到那个窗口醒（私聊里起的回私聊；终端 TUI 里起的只回那个终端，窗口关掉后心跳会被结束；桥接离线才回后台）。理由写一次，之后每一跳都带着；普通心跳每跳结束自动续下一跳（最多 60 跳），同时最多 2 条串；连续在场不按跳数限，只受心跳时长限制。等具体任务完成请用 bg_run({ notify: true }) 让它在跑完时叫你，别用轮询。",
     parameters: {
       type: "object",
       properties: {
@@ -6385,7 +6451,7 @@ export default function (pi: ExtensionAPI) {
   addTool(pi, {
     name: "check_proactive",
     label: "Check proactive",
-    description: "查你最近主动发出去的东西（消息 / 图片 / 语音 / 文件）。对方隔了很久才回你的时候，先看一眼这个再回，别一头雾水「我什么时候找过你」。",
+    description: "查你最近主动发出去的东西（消息 / 图片 / 语音 / 文件）。用户隔了很久才回你的时候，先看一眼这个再回，别一头雾水「我什么时候找过你」。",
     parameters: {
       type: "object",
       properties: {
@@ -6399,7 +6465,7 @@ export default function (pi: ExtensionAPI) {
       const limit = Math.max(1, Math.min(100, Number(params?.limit) || 20))
       const list = readProactive(hours, limit)
       if (!list.length) return ok(`最近 ${hours} 小时没有主动发过东西。`)
-      // proactive 记录的都是「已经发到 QQ、对方看得到」的内容，云端读到不算新增泄露；
+      // proactive 记录的都是「已经发到 QQ、用户看得到」的内容，云端读到不算新增泄露；
       // 真正敏感的东西（日记 / 机密抽屉 / 内部思考）本来就不会进这里。
 
       const label = (k: string) => (k === "reach" ? "消息" : k === "image" ? "图片" : k === "voice" ? "语音" : k === "file" ? "文件" : k)
@@ -6435,7 +6501,7 @@ export default function (pi: ExtensionAPI) {
         const mState = m.status === "active" ? "进行中" : m.status === "closed" ? "已结束" : "待开始"
         lines.push(`- 活动《${m.note}》（${mState}；${shortStamp(m.at)}；id ${m.id}）${m.paused ? "【已暂停】" : ""}`)
         if (m.skipped?.length) lines.push(`  - 跳过：${m.skipped.map((s) => `${shortStamp(s.scheduled)} ${s.note}`).join("、")}`)
-        if (m.status === "active") lines.push(`  - 等任务跑完用 bg_run({ notify: true })；需要同步陪着对方时才用 heartbeat`)
+        if (m.status === "active") lines.push(`  - 等任务跑完用 bg_run({ notify: true })；需要同步陪着用户时才用 heartbeat`)
       }
       // 心跳串（独立于日程）
       const beatMap = new Map<string, Alarm[]>()
@@ -6526,7 +6592,7 @@ export default function (pi: ExtensionAPI) {
   addTool(pi, {
     name: "reach_out",
     label: "Reach out",
-    description: "想找对方时用：把一两句话写进 outbox，桥接会送到对方 QQ。桥接关闭/离线时不会送达。",
+    description: "想找用户时用：把一两句话写进 outbox，桥接会送到用户 QQ。桥接关闭/离线时不会送达。",
     parameters: { type: "object", properties: { text: { type: "string", description: "要说的话" } }, required: ["text"] },
     async execute(_id: string, params: any) {
       if (JUDGE || CHANNEL === "group") return ok("这个会话不能用 reach_out。")
@@ -6539,7 +6605,7 @@ export default function (pi: ExtensionAPI) {
         appendFileSync(join(OUTBOX_DIR, `${dayOf()}.jsonl`), `${JSON.stringify({ t: new Date().toISOString(), kind: "reach", text, session: "pi" })}\n`, { mode: 0o600 })
         logProactive({ kind: "reach", text })
       } catch (e) { return ok(`写 outbox 失败：${String(e)}`) }
-      return ok("话放出去了，桥接会送到对方 QQ。")
+      return ok("话放出去了，桥接会送到用户 QQ。")
     },
   })
 
@@ -6783,7 +6849,7 @@ export default function (pi: ExtensionAPI) {
     async execute(_id: string, params: any) {
       const action = String(params?.action || "status").trim()
       const cfg = config().homeAssistant
-      if (!cfg.enabled) return ok("Home Assistant 没开：让用户在看板「Home Assistant」里填地址和令牌，或跟他说一声先配置。")
+      if (!cfg.enabled) return ok("Home Assistant 没开：让用户在看板「Home Assistant」里填地址和令牌，或跟用户说一声先配置。")
       if (!haConfigured()) return ok("Home Assistant 还没连上：缺地址或令牌，去 机密抽屉/钥匙串/homeassistant.json 或看板里配。")
       if (action === "status") {
         const r = await haRequest("/api/config")
@@ -7003,7 +7069,7 @@ export default function (pi: ExtensionAPI) {
   addTool(pi, {
     name: "weather",
     label: "Weather",
-    description: "查天气，也是换默认城市的入口。不传 city：返回当前默认城市今天的天气（缓存，每天自动更新）；传 city：当场查那个城市（临时查询，不改默认）；remember: true 配合 city：把它记成新的默认城市并刷新缓存——对方出差、换城市、搬去别处时用这个。",
+    description: "查天气，也是换默认城市的入口。不传 city：返回当前默认城市今天的天气（缓存，每天自动更新）；传 city：当场查那个城市（临时查询，不改默认）；remember: true 配合 city：把它记成新的默认城市并刷新缓存——用户出差、换城市、搬去别处时用这个。",
     parameters: {
       type: "object",
       properties: {
@@ -7016,7 +7082,7 @@ export default function (pi: ExtensionAPI) {
       const remember = params?.remember === true && !!want
       const c = config().care
       const city = want || String(c.weatherCity || "").trim()
-      if (!city) return ok('还没设城市：问清对方现在在哪个城市，再用 weather({ city: "北京", remember: true }) 设上。')
+      if (!city) return ok('还没设城市：问清用户现在在哪个城市，再用 weather({ city: "北京", remember: true }) 设上。')
       const cur = String(config().care.weatherCity || "").trim()
       // 不带 city 就是「看一眼今天」：读缓存不打网络；带了 city（包括默认城市）就现查，拿此刻的温度
       if (!want) {
@@ -7515,7 +7581,7 @@ export default function (pi: ExtensionAPI) {
     parameters: {
       type: "object",
       properties: {
-        question: { type: "string", description: "镜头停在哪、现在要对方做什么，只写一句" },
+        question: { type: "string", description: "镜头停在哪、现在要用户做什么，只写一句" },
         options: { type: "array", items: { type: "string" }, description: "2~3 个选项，单选" },
       },
       required: ["question", "options"],

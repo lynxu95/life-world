@@ -37,10 +37,7 @@
     },
     "group": {
       "enabled": false,
-      "keywords": [
-        "铃",
-        "小铃"
-      ],
+      "keywords": [],
       "interjectChance": 0.05,
       "cooldownMs": 8000,
       "maxPer10Min": 0,

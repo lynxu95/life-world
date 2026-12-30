@@ -70,3 +70,31 @@ export function parseStructuredReply(text) {
 export function visibleReply(text) {
   return parseStructuredReply(text).reply
 }
+
+/** CLI/home 的 PAD 上报：只认正文末尾连续成串的 <pad …>…</pad> / <pad …/>，正文中间的标签原样保留 */
+export function parsePadOnlyReply(text) {
+  const raw = String(text ?? "")
+  let end = raw.length
+  let pad = null
+  while (true) {
+    const body = raw.slice(0, end).replace(/\s+$/, "")
+    if (!body) break
+    const opens = [...body.matchAll(/<pad\b[^>]*>/gi)]
+    if (!opens.length) break
+    const last = opens[opens.length - 1]
+    const seg = body.slice(last.index)
+    let attrs = null
+    const paired = seg.match(/^<pad\b([^>]*)>([\s\S]*?)<\/pad>$/i)
+    if (paired) attrs = parseAttrs(paired[1])
+    else {
+      // 自闭合必须显式带 "/>"：裸开标签（截断/漏闭合）不能当合法 pad 吞掉
+      const single = seg.match(/^<pad\b([^>]*?)\s*\/>$/i)
+      if (single) attrs = parseAttrs(single[1])
+    }
+    if (!attrs) break
+    if (!pad) pad = attrs
+    end = last.index
+  }
+  if (!pad) return { reply: raw.trim(), pad: null, structured: false }
+  return { reply: raw.slice(0, end).replace(/\s+$/, ""), pad, structured: true }
+}

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 开一个带调试口的 Chrome，用对方平时那份资料与登录状态。
+# 开一个带调试口的 Chrome，用用户平时那份资料与登录状态。
 #
 #   bash browser-open.sh [端口]        默认 9222
 #   LIFE_WORLD_CHROME_PROFILE=/…/dir   指定资料目录

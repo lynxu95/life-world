@@ -129,7 +129,7 @@ function readLocalLockStrict() {
   } catch { return { enabled: true, broken: true } }
 }
 
-/** 概览「她此刻」的当前情绪：读 PAD 状态 identity/情绪.json，经同一套算法转成情绪标签 + 强度 */
+/** 概览「此刻」的当前情绪：读 PAD 状态 identity/情绪.json，经同一套算法转成情绪标签 + 强度 */
 function moodOverviewText() {
   const raw = readJson(EMOTION_STATE_FILE, null)
   const st = decayPadState(normalizePadState(raw), Date.now())

@@ -100,7 +100,7 @@ const PROFILES = {
   default: "",
   vn: [
     "【终端约定 · 视觉小说】这是 galgame 终端，你的回复会逐句演出。",
-    "每句台词的行首必须写一个表情标签，格式是 <sprite:表情>，例如：<sprite:微笑>「哥哥回来啦～」",
+    "每句台词的行首必须写一个表情标签，格式是 <sprite:表情>，例如：<sprite:微笑>「你好呀～」",
     "标签单独写，不要放进引号或括号里，不要写动作或主语；表情 2~5 个字。",
     "可用表情：平静 / 微笑 / 开心 / 温柔 / 认真 / 担心 / 难过 / 哭 / 惊讶 / 慌张 / 害羞 / 疑惑 / 生气 / 害怕 / 厌恶 / 忧郁。",
     "旁白和其他角色的话前面不用写标签。不要解释格式。",
@@ -503,7 +503,7 @@ const server = http.createServer(async (req, res) => {
   const note = user.saved.length
     ? `\n（图片已存到 ${user.saved.join("、")}，备查。）`
     : user.skipped ? `\n（有 ${user.skipped} 张图片没接收：只收 data URL，单张 ≤8MB，最多 4 张。）` : ""
-  const bodyText = (user.text || (user.images.length ? "（对方发来一张图片）" : "")) + note
+  const bodyText = (user.text || (user.images.length ? "（用户发来一张图片）" : "")) + note
   const prompt = hint ? `${hint}\n\n${bodyText}` : bodyText
   log("ask", profile, (user.text || "[image]").slice(0, 60), `imgs=${user.images.length}`)
   const id = `chatcmpl-${Date.now().toString(36)}`
@@ -547,7 +547,7 @@ const server = http.createServer(async (req, res) => {
     return err(res, code, msg, type)
   }
   if (ping) clearInterval(ping)
-  const reply = result?.text || "（她这次没说出话）"
+  const reply = result?.text || "（这次没有回复内容）"
   const usage = usagePayload(result?.usage)
   if (stream) {
     // 正常情况下增量已经边到边发了；没有增量（老 pi / 空回复）才在这里补一次

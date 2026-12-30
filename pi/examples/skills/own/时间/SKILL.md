@@ -1,6 +1,6 @@
 ---
 name: 时间
-description: 报当前本地时间和星期。对方问「现在几点 / 今天星期几」时用。
+description: 报当前本地时间和星期。用户问「现在几点 / 今天星期几」时用。
 tags: 查询,时间,示例
 run: bash scripts/now.sh
 ---

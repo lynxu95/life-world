@@ -13,7 +13,7 @@
 | 项 | 说明 | 可以不设 |
 |---|---|---|
 | 模型 | 本地 / 在线两套，支持热切换；辅助感知模型（视频 / 音频 / 图片） | 可选，先用当前模型 |
-| QQ 桥接 | 他的 QQ 号 + OneBot v11 服务端地址 / token | 可选，不接也能用终端和看板 |
+| QQ 桥接 | 用户的 QQ 号 + OneBot v11 服务端地址 / token | 可选，不接也能用终端和看板 |
 | 看板 | 默认 `127.0.0.1:8099`，可改监听地址 / 端口 | 可选 |
 | Python venv | 给技能用的隔离环境 `~/.local/share/life-world/venv` | 可选 |
 
@@ -43,7 +43,7 @@
 | 翻更早的事 | 「还记得上个月那件事吗」→ `memory_search` / `memory_day` / `memory_timeline` |
 | 安排今天 / 提醒 | 「你打算做什么」「X 点提醒我」→ `plan_next`；想每隔几分钟回来看 → `heartbeat`；要「一直陪着」→ `heartbeat({ continuous: true })`（很费 token，需明确确认） |
 | 看它在忙什么 | `check_alarm` |
-| 写日记 / 情绪 | 每天回顾写 `diary/`；情绪由 PAD 状态与 `mood` 工具（status / release）维护，聊天回复按结构化 `<inner>/<reply>` 输出，`identity/心情.md` 自动展示 |
+| 写日记 / 情绪 | 每天回顾写 `diary/`；情绪由 PAD 状态与 `mood` 工具（status / release）维护，QQ 私聊按结构化 `<inner>/<reply>` 输出，CLI/home 只在回复末尾附 `<pad>` 上报，`identity/心情.md` 自动展示 |
 | 技能 | `skills/own`（自制）/ `skills/downloaded`（下载）；`skill_list` / `skill_read` / `skill_run` / `skill_toggle` |
 | MCP | `~/.pi/agent/mcp.json` 配的 MCP 在 qq/群、home、子代理和 cli 终端可用（默认 codemode/tool-search 懒加载；`direct` 会多等约 10 秒）；api 网关不加载 |
 | 看板 | 会话 / 模型 / 日程 / 用量 / 记忆星图 / 日记 / 日志 / 快照 |
@@ -117,10 +117,10 @@ perceive({ path: "tmp/xxx.mp4", question: "这段视频讲了什么" })
 - 私聊：只认 `ownerQQ`；文件 / 语音 / 图片会落到 `worlds/default/tmp/`，语音转 mp3 后可用 `perceive` 听。
 - 群聊：默认关；用户说「打开群聊」→ `group_chat({ enabled: true })`。同一个 QQ 号别再接别的机器人，否则双回复。
 - 余波：发完 60 秒没人回补一拍，最多两拍；`[SILENT]` 不发、不续。看板「扩展功能 → 余波 · QQ 私聊」可改开关、间隔秒数、轮次（1/2 次），保存约 2 秒生效。
-- 忙时合并：她在处理上一轮时你连发几条，桥接会压住旧回复，等这一轮结束后把这几条打包给她做一次「投递复核」，只发最终那份，不会一叠过时回复。
+- 忙时合并：AI 在处理上一轮时你连发几条，桥接会压住旧回复，等这一轮结束后把这几条打包给 AI 做一次「投递复核」，只发最终那份，不会一叠过时回复。
 - 任务型回复：模型调工具前先应的那句立刻发出去；闷头调工具就不代发提示，安静等最终结果。
 - 私聊指令（不进会话队列，卡住时也能用）：
-  - `/show` —— 看她卡在哪：正在跑的工具、参数摘要、这一轮跑了多久；
+  - `/show` —— 看 AI 卡在哪：正在跑的工具、参数摘要、这一轮跑了多久；
   - `/stop` —— 中断当前这一轮（先 `abort`，3 秒没停再 `abort_bash`），半截话不会发出来；
   - `/new` —— 清掉当前私聊会话。
 
@@ -134,7 +134,7 @@ perceive({ path: "tmp/xxx.mp4", question: "这段视频讲了什么" })
 ~/.local/share/life-world/bin/lwctl board status
 ```
 
-- 页面：概览（她此刻·当前情绪 / 会话与子代理 / 今日 / 用量 / 事件 / 模型 / 快捷操作 / 健康）、日程（时间线 / 心跳 / 日志）、记忆（星图 / 印象墙 / 检索 + 系统提示词编辑 / 日记单独一行）、扩展功能（抽屉 / 心跳关怀 / Home Assistant / 网关 / 余波 / 化形）；深浅双主题、星尘/聚光/入场动效（`prefers-reduced-motion` 自动降级）与手机底部导航。
+- 页面：概览（此刻·当前情绪 / 会话与子代理 / 今日 / 用量 / 事件 / 模型 / 快捷操作 / 健康）、日程（时间线 / 心跳 / 日志）、记忆（星图 / 印象墙 / 检索 + 系统提示词编辑 / 日记单独一行）、扩展功能（抽屉 / 心跳关怀 / Home Assistant / 网关 / 余波 / 化形）；深浅双主题、星尘/聚光/入场动效（`prefers-reduced-motion` 自动降级）与手机底部导航。
 - 默认只绑本机；改 `0.0.0.0` 后局域网内可访问。
 - 监听地址 / 端口写在 `life-world.json` 的 `board` 段，环境变量 `LW_BOARD_HOST` / `LW_BOARD_PORT` 优先级更高。
 
@@ -160,7 +160,7 @@ python3 -m venv ~/.local/share/life-world/venv
   建好后 `skill_run` 会**自动优先用** `~/.local/share/life-world/venv/bin/python`；也可以用环境变量 `LIFE_WORLD_PYTHON` 指定别的解释器。往 venv 里装包前先问用户；插件自身功能要用的包（如听 SILK 的 `pilk`）例外，可以直接装。
 - venv 在 `worlds/default` 外面，不会进世界快照；重建世界数据不受影响。
 - 这个 venv 也用来解 QQ 语音的 SILK：`venv/bin/python -m pip install pilk` 之后，桥接收到 SILK 会自己转成 wav；
-  没装的话 AI 会按模块文档自己装上再让对方重发。
+  没装的话 AI 会按模块文档自己装上再让用户重发。
 
 ---
 
@@ -210,7 +210,7 @@ lwctl update [--no-restart] [--branch <分支>]  # 拉代码（可切换/回退�
 
 ## 8. 边界
 
-- 不替用户做危险操作：花钱、下单、以他的名义对外发言、改账号设置——先问。
+- 不替用户做危险操作：花钱、下单、以用户的名义对外发言、改账号设置——先问。
 - `room/`、`表情包/`、`语音/`、`identity/`、`diary/`、`plan/` 是世界里的六个目录，可以增删改；这六个目录之外不随便动。
 - 不主动做本机自检；只有用户说哪里坏了、或明确要求查某一项时，才去查对应那一处。
 - 不给用户看别人的私密数据；群聊里不谈私聊内容。

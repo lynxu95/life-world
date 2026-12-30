@@ -166,7 +166,7 @@ pi          # TUI，已经带 life-world
     "token": "",
     "afterglow": { "enabled": true, "delayMs": 60000, "maxRounds": 2 },
     "coalesce": { "enabled": true, "graceMs": 500, "maxMessages": 20, "maxRounds": 2 },
-    "group": { "enabled": false, "keywords": ["铃"] }
+    "group": { "enabled": false, "keywords": [] }
   },
   "subagent": { "model": "deepseek-flash" },
   "multimodal": { "enabled": false, "model": "", "timeoutMs": 300000, "warnImageBytes": 8388608, "warnVideoBytes": 209715200 },
@@ -288,11 +288,11 @@ lwctl board status               # 运行状态、地址、接口
 lwctl board stop
 ```
 
-页面分「概览 / 日程 / 记忆 / 扩展功能」四页，深浅双主题、星尘背景/鼠标聚光/入场动效、桌面左侧竖轨导航、手机底部胶囊导航（星图保持 Canvas 2D）：概览放「她此刻」（当前情绪来自 PAD 状态）、会话/子代理、今日热力、7 天用量、最近事件、模型设置与快捷操作；日程放 AI 日程、心跳/日程与日志；记忆放星图、印象墙、记忆检索 + 系统提示词编辑（`identity/系统提示词.md`，随 system 注入，标签「系统提示词」）、单独一行的日记/某天；扩展放机密抽屉、心跳与关怀、Home Assistant、网关、余波与化形。概览的 **AI 日程**只列 `plan_next` 的闹钟，随机想起不显示。监听地址/端口写在 `life-world.json` 的 `board` 段。
+页面分「概览 / 日程 / 记忆 / 扩展功能」四页，深浅双主题、星尘背景/鼠标聚光/入场动效、桌面左侧竖轨导航、手机底部胶囊导航（星图保持 Canvas 2D）：概览放「此刻」（当前情绪来自 PAD 状态）、会话/子代理、今日热力、7 天用量、最近事件、模型设置与快捷操作；日程放 AI 日程、心跳/日程与日志；记忆放星图、印象墙、记忆检索 + 系统提示词编辑（`identity/系统提示词.md`，随 system 注入，标签「系统提示词」）、单独一行的日记/某天；扩展放机密抽屉、心跳与关怀、Home Assistant、网关、余波与化形。概览的 **AI 日程**只列 `plan_next` 的闹钟，随机想起不显示。监听地址/端口写在 `life-world.json` 的 `board` 段。
 
 **看板更新选版本（v1.19）**：更新栏新增版本下拉（`/api/update-branches`），可切换到远程分支（如 `pi-agent-emotion`）测试或切回 `pi-agent-adv`；`lwctl branches` 列分支，`check-update/update --branch` 真正切换分支并 ff-only 更新，数据/配置不动。
 
-**结构化聊天与 PAD 情绪（v1.19）**：QQ 私聊里模型最终回复按 `<inner>…<pad p="…" a="…" d="…">…</pad></inner><reply>…</reply>` 输出，桥接只发 `<reply>`、归档/时间线只留可见回复；`pi/bin/pad-state.mjs` 把 PAD 偏移限幅累积、衰减、换算成情绪标签注入状态行（80%「有些沉沦，想要释放」/ 90%「已到临界，立刻触发释放场景」）；`mood` 工具提供 `status` 查看与 `release` 释放（PAD 回退 60% + 冷却）。
+**结构化聊天与 PAD 情绪（v1.19）**：QQ 私聊里模型最终回复按 `<inner>…<pad p="…" a="…" d="…">…</pad></inner><reply>…</reply>` 输出，桥接只发 `<reply>`、归档/时间线只留可见回复；CLI 终端和 home 会话不要求 `<inner>/<reply>`，只在最终回复末尾另起一行附 `<pad p="…" a="…" d="…">可选一句原因</pad>`（`parsePadOnlyReply` 只认末尾标签），`message_end` 解析后替换最终消息去掉标签，归档/时间线同样只留正文；`pi/bin/pad-state.mjs` 把 PAD 偏移限幅累积、衰减、换算成情绪标签注入状态行（80%「有些沉沦，想要释放」/ 90%「已到临界，立刻触发释放场景」）；`mood` 工具提供 `status` 查看与 `release` 释放（PAD 回退 60% + 冷却）。
 
 ### 世界快照
 

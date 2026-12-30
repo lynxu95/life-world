@@ -8,10 +8,10 @@
 /* 设计计划 —— 夜航观测台 / Night Almanac
    配色：深空墨蓝（#060910）打底，月白青（#8de8d8）做信号，黄铜（#e9b97b）做温度，紫（#c3b4ff）留给短期念头；
         语义色（好/警/坏）独立于强调色，只表达状态。
-   字体：宋体（Songti / Noto Serif CJK）= 页面标题、她的心情、长期印象，带一点手记的温度；
+   字体：宋体（Songti / Noto Serif CJK）= 页面标题、AI 的心情、长期印象，带一点手记的温度；
         系统无衬线 = 控件与正文；等宽（SF Mono / JetBrains Mono）= 时间、模型、遥测数字，全部等宽数字对齐。
    布局：左侧竖轨导航（品牌、本地时钟、四区切换、在线状态）＋ 右侧编辑式主版面；
-        概览「她此刻」是唯一的高光面板（轨道弧线 + 宋体心情），其余区块安静克制；<1100px 收成顶栏 + 底部胶囊导航。
+        概览「此刻」是唯一的高光面板（轨道弧线 + 宋体心情），其余区块安静克制；<1100px 收成顶栏 + 底部胶囊导航。
    主题：浅色 = 晨雾月白（#eef2f5），不是简单反色；星图面板两套主题下都保持深夜星空。 */
 :root{
   --serif:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC",Georgia,"Times New Roman",serif;
@@ -266,7 +266,7 @@ label.check > input[type=checkbox]:disabled{opacity:.45}
 .rail .row label.field{margin-top:0}
 .rail .hint{margin-top:7px}
 
-/* —— 概览 · 她此刻（唯一高光面板） —— */
+/* —— 概览 · 此刻（唯一高光面板） —— */
 section.now{
   overflow:hidden;padding:26px 28px 24px;
   background:
@@ -923,7 +923,7 @@ section.now{border-radius:32px 32px 32px 12px}
 }
 @media (max-width:760px){
   .rail{grid-template-columns:1fr}
-  /* 手机概览：她此刻 → 会话 → 设置/快捷/健康 → 今日 → 用量 → 事件 */
+  /* 手机概览：此刻 → 会话 → 设置/快捷/健康 → 今日 → 用量 → 事件 */
   #tab-overview .dash{display:flex;flex-direction:column}
   #tab-overview .dash>main,#tab-overview .dash>aside{display:contents}
   #tab-overview .dash main>section:nth-child(1){order:1}
@@ -1066,7 +1066,7 @@ section.now{border-radius:32px 32px 32px 12px}
         <main>
           <section class="now">
             <div class="now-aura" aria-hidden="true"><span></span><i></i><i></i><i></i></div>
-            <div class="sec-head"><h2>她此刻</h2><span class="spacer"></span><span class="sec-note" id="now-mode">…</span></div>
+            <div class="sec-head"><h2>此刻</h2><span class="spacer"></span><span class="sec-note" id="now-mode">…</span></div>
             <div class="now-hero">
               <div class="now-mood">
                 <div class="k">心情</div>
@@ -1202,7 +1202,7 @@ section.now{border-radius:32px 32px 32px 12px}
               <input type="number" id="hb-limit" placeholder="20" min="1" max="1440" step="1" style="width:96px" aria-label="单次心跳最长分钟数">
               <span class="muted">分钟 / 单次</span>
             </div>
-            <div class="hint">日程是一天几次的睁眼，心跳则是真正的醒来<br>———— 连续不断的自我触发。用在对方需要她同步在场陪伴时；等任务完成请用 bg 的完成通知。单串默认最长 20 分钟（1~1440）；间隔最短 10 秒。很费 token，量力而行。</div>
+            <div class="hint">日程是一天几次的睁眼，心跳则是真正的醒来<br>———— 连续不断的自我触发。用在用户需要 AI 同步在场陪伴时；等任务完成请用 bg 的完成通知。单串默认最长 20 分钟（1~1440）；间隔最短 10 秒。很费 token，量力而行。</div>
             <label class="check" style="margin-top:14px"><input type="checkbox" id="care-random">随机想起</label>
             <div class="row">
               <label class="field compact">安静开始<input type="search" id="care-qs" class="time" placeholder="23:30"></label>
@@ -1256,7 +1256,7 @@ section.now{border-radius:32px 32px 32px 12px}
                 <div class="gw-note-row"><b>dsh-pet-indesktop</b><span><code>life-world-pet</code></span></div>
                 <div class="gw-note-row"><b>其他聊天终端</b><span><code>life-world</code></span></div>
                 <p class="gw-note-p">模型名只决定「终端约定」（表情标签 / 短回复），<b>不影响实际模型</b>——实际模型用左边的下拉选。</p>
-                <p class="gw-note-p">AnimaVN 的视觉小说档会要求她一句一行、行首带 <code>&lt;sprite:微笑&gt;</code> 这类表情标签；桌宠档要求回复短。填错不会报错，只会不像。</p>
+                <p class="gw-note-p">AnimaVN 的视觉小说档会要求 AI 一句一行、行首带 <code>&lt;sprite:微笑&gt;</code> 这类表情标签；桌宠档要求回复短。填错不会报错，只会不像。</p>
               </aside>
             </div>
           </section>
@@ -1264,7 +1264,7 @@ section.now{border-radius:32px 32px 32px 12px}
           <section>
             <div class="sec-head"><h2>余波 · QQ 私聊</h2><span class="spacer"></span><span class="sec-note" id="ag-note">…</span></div>
             <label class="check"><input type="checkbox" id="ag-enabled">启用余波</label>
-            <div class="hint">她发完话后你一阵没回，桥接会过一会儿补一拍；回复 [SILENT] 时不发、也不续下一拍。</div>
+            <div class="hint">AI 发完话后你一阵没回，桥接会过一会儿补一拍；回复 [SILENT] 时不发、也不续下一拍。</div>
             <label class="field" style="margin-top:8px">间隔 <input type="number" id="ag-delay" min="10" max="3600" step="1" style="width:88px"> 秒</label>
             <label class="field" style="margin-top:8px">轮次 <select id="ag-rounds"><option value="1">1 次</option><option value="2">2 次</option></select></label>
             <div class="row" style="margin-top:10px"><button class="primary" id="ag-save">保存</button><span class="muted" id="ag-hint"></span></div>
@@ -1274,7 +1274,7 @@ section.now{border-radius:32px 32px 32px 12px}
           <section>
             <div class="sec-head"><h2>化形</h2><span class="spacer"></span><span class="sec-note" id="form-note">未启用</span></div>
             <label class="check"><input type="checkbox" id="form-enabled">启用化形</label>
-            <div class="hint">开着：每轮消息头显示当前化形，在线跟着模型走，本地/未登记厂商用自选标签。关着：不加任何化形字段，完全由她自己决定。</div>
+            <div class="hint">开着：每轮消息头显示当前化形，在线跟着模型走，本地/未登记厂商用自选标签。关着：不加任何化形字段，完全由 AI 自己决定。</div>
             <label class="field" style="margin-top:8px">自选化形 <input id="form-free" type="text" placeholder="小狐狸（本地/未登记厂商时用）" style="flex:1;min-width:0"></label>
             <div class="hint" style="margin-top:10px">映射一行一个，写成 <code>关键词 → 标签</code>；关键词匹配厂商和模型名，大小写不限。内置默认：deepseek=鲸鱼娘、claude=claude娘、qwen=千问大小姐、gemini=哈基米猫娘、gpt=白龙娘、grok=刁蛮雌小鬼、kimi=kimi娘、glm=噶啦嘛狐狸娘。</div>
             <textarea id="form-map" rows="8" spellcheck="false" placeholder="- deepseek → 鲸鱼娘&#10;- claude → claude娘"></textarea>
@@ -2440,7 +2440,7 @@ function accountingNote(modelsObj, rangeLabel) {
   return `统计口径：只算 pi 会话里的模型调用（${rangeLabel}实际用过：${used}）。${skipText}`
 }
 
-/* —— 概览：她此刻 / 今日 / 健康 / 计划 / 事件 / 快捷 —— */
+/* —— 概览：此刻 / 今日 / 健康 / 计划 / 事件 / 快捷 —— */
 function modeLabel(m) {
   return m === "local" ? "本地" : m === "cloud" ? "在线" : m === "none" ? "无会话" : "混合"
 }
@@ -2773,7 +2773,7 @@ async function search() {
     for (const r of d.rows) {
       const li = document.createElement("li")
       const meta = document.createElement("div"); meta.className = "meta"
-      meta.textContent = `${new Date(r.t).toLocaleString("zh-CN")} · ${r.role === "user" ? "对方" : "我"}`
+      meta.textContent = `${new Date(r.t).toLocaleString("zh-CN")} · ${r.role === "user" ? "用户" : "我"}`
       const txt = document.createElement("div"); txt.className = "txt"; txt.textContent = String(r.text || "").slice(0, 500)
       li.append(meta, txt); el.append(li)
     }
@@ -2856,7 +2856,7 @@ async function loadDay(date, btn) {
     const d = await getJson("/api/day?date=" + encodeURIComponent(date))
     const parts = []
     if (d.diary) parts.push("—— 日记 ——\n" + d.diary)
-    if (d.chat.length) parts.push("—— 对话 ——\n" + d.chat.map((r) => `[${new Date(r.t).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} ${r.role === "user" ? "对方" : "我"}] ${r.text}`).join("\n"))
+    if (d.chat.length) parts.push("—— 对话 ——\n" + d.chat.map((r) => `[${new Date(r.t).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} ${r.role === "user" ? "用户" : "我"}] ${r.text}`).join("\n"))
     $("day-content").textContent = parts.join("\n\n") || "这天没有记录。"
   } catch (e) { $("day-content").textContent = "读取失败：" + e.message }
 }
@@ -3647,7 +3647,7 @@ function showBrainDetail(n) {
   } else if (n.kind === "diary") {
     el.innerHTML = `<h4>日记 ${esc2(n.subject)}</h4><div class="txt">${esc2(n.content)}</div>`
   } else {
-    el.innerHTML = `<h4>记忆节点</h4><div class="txt">${esc2(n.content)}</div><div class="meta"><span>时间：${esc2(new Date(n.t).toLocaleString("zh-CN"))}</span><span>角色：${n.role === "user" ? "对方" : "我"}</span><span>激活：${n.activation}</span><span>命中：${n.hits} 次 · 关联：${n.degree} 条</span></div>`
+    el.innerHTML = `<h4>记忆节点</h4><div class="txt">${esc2(n.content)}</div><div class="meta"><span>时间：${esc2(new Date(n.t).toLocaleString("zh-CN"))}</span><span>角色：${n.role === "user" ? "用户" : "我"}</span><span>激活：${n.activation}</span><span>命中：${n.hits} 次 · 关联：${n.degree} 条</span></div>`
   }
   if (!n.kind || n.kind === "identity" || n.kind === "satellite" || n.kind === "diary") {
     getJson("/api/node?id=" + encodeURIComponent(n.id)).then((d) => {

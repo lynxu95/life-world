@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { parsePadTag, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
+import { parsePadOnlyReply, parsePadTag, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
 import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padWarning, PAD_CRITICAL_TEXT, PAD_WARN_TEXT, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -21,14 +21,14 @@ const good = (name, cond, detail = "") => {
 }
 
 // —— 结构化回复解析 ——
-const raw = '<inner>\n对方：在聊价值观\n判断：我不同意但不必要求证明\n<pad p="0.25" a="-0.10" d="0.05">有点被触动</pad>\n</inner>\n<reply>我明白你的意思了～</reply>'
+const raw = '<inner>\n用户：在聊价值观\n判断：我不同意但不必要求证明\n<pad p="0.25" a="-0.10" d="0.05">有点被触动</pad>\n</inner>\n<reply>我明白你的意思了～</reply>'
 const parsed = parseStructuredReply(raw)
 good("结构解析：只取 reply，不带 inner/pad", parsed.reply === "我明白你的意思了～" && parsed.structured && !!parsed.pad)
 good("结构解析：PAD 三个数", parsed.pad?.p === 0.25 && parsed.pad?.a === -0.1 && parsed.pad?.d === 0.05)
 good("结构解析：visibleReply 兼容无标签文本", visibleReply("普通回复") === "普通回复")
 good("结构解析：缺 reply 时剥掉 inner 不泄露", visibleReply("<inner>内心</inner>").replace(/\s/g, "") === "")
 good("结构解析：坏 pad 返回 null", parsePadTag('<pad p="1" a="2">x</pad>') === null)
-good("结构解析：未闭合 inner 不泄露", visibleReply("<inner>对方：测试\n判断：内心") === "")
+good("结构解析：未闭合 inner 不泄露", visibleReply("<inner>用户：测试\n判断：内心") === "")
 good("结构解析：多段 inner 最后一个未闭合仍不泄露", parseStructuredReply("<inner>secret1</inner>\n<inner>secret2").reply === "" && parseStructuredReply("<inner>a</inner><inner>b</inner><inner>c").reply === "")
 good("结构解析：带属性的 reply 标签", parseStructuredReply('<inner>x</inner><reply lang="zh">正文</reply>').reply === "正文")
 good("结构解析：多个 pad 取最后一个合法值", parsePadTag('<pad p="0" a="0" d="0">示例</pad><pad p="0.5" a="25%" d="-0.1">实际</pad>')?.a === 0.25)
@@ -43,6 +43,31 @@ good("结构解析：只认 inner 内的 pad，reply 里复述的标签不计入
 good("结构解析：普通文本提到 <inner> 不当作结构化回复", (() => {
   const s = "HTML 里的 <inner> 是标签"
   return visibleReply(s) === s && parseStructuredReply(s).structured === false
+})())
+good("PAD 上报：CLI/home 只认末尾 <pad>，正文完整保留", (() => {
+  const r = parsePadOnlyReply('整理完了，三件事都记住了。\n<pad p="0.2" a="0.1" d="-0.1">有点成就感</pad>\n')
+  return r.structured === true && r.reply === "整理完了，三件事都记住了。" && r.pad?.p === 0.2 && r.pad?.a === 0.1 && r.pad?.d === -0.1
+})())
+good("PAD 上报：自闭合 <pad /> 也可解析", (() => {
+  const r = parsePadOnlyReply('好的。<pad p="-0.1" a="0" d="0.3"/>')
+  return r.structured === true && r.reply === "好的。" && r.pad?.d === 0.3
+})())
+good("PAD 上报：正文中间/引用的 <pad> 不解析也不删除", (() => {
+  const s = '你发的 <pad p="0.9" a="0.9" d="0.9"> 我看到了，后面还有正文'
+  const r = parsePadOnlyReply(s)
+  return r.structured === false && r.pad === null && r.reply === s && parsePadOnlyReply("普通回复").reply === "普通回复"
+})())
+good("PAD 上报：末尾裸开标签（截断/漏闭合）原样保留，不误当自闭合", (() => {
+  const s = '正文 <pad p="0.2" a="0.2" d="0.2">'
+  return parsePadOnlyReply(s).pad === null && parsePadOnlyReply(s).reply === s
+})())
+good("PAD 上报：无引号自闭合 <pad p=... d=.../> 可解析", (() => {
+  const r = parsePadOnlyReply('好的。<pad p=0.1 a=0.2 d=0.3/>')
+  return r.structured === true && r.reply === "好的。" && r.pad?.p === 0.1 && r.pad?.d === 0.3
+})())
+good("PAD 上报：尾部连续多个 <pad> 全部剥离，取最后一个合法值", (() => {
+  const r = parsePadOnlyReply('正文\n<pad p="0.1" a="0.1" d="0.1">一</pad>\n<pad p="0.2" a="0.3" d="0.4">二</pad>')
+  return r.structured === true && r.reply === "正文" && r.pad?.p === 0.2 && r.pad?.a === 0.3 && r.pad?.d === 0.4
 })())
 
 // —— PAD 状态纯函数 ——
@@ -89,15 +114,25 @@ good("情绪：moodLine 读 PAD 状态而不是整篇 心情.md", (() => {
 good("情绪：不再引用 心情-存档", !EXT.includes("心情-存档") && !LWBOARD.includes("心情-存档"))
 good("情绪：结构化输出只在 QQ 私聊启用", EXT.includes('return CHANNEL === "qq" && ROLE !== "group" && !JUDGE'))
 good("情绪：系统提示含 <inner>/<pad>/<reply> 与反较真要求", EXT.includes('"<inner>"') && EXT.includes("<reply>") && EXT.includes("审稿/论辩评分") && EXT.includes("不要默认索要"))
-good("情绪：message_end 只解析结构化 <inner> 里的 pad 并写状态", EXT.includes("parseStructuredReply(messageText(message)).pad") && EXT.includes("applyReportedPad(pad)"))
-good("情绪：云端不给状态行/结构化提示", EXT.includes("stateText(!cloudActive && CHANNEL !== \"group\")") && EXT.includes("if (!cloudActive && structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK))"))
+good("情绪：message_end 只解析结构化 <inner> 里的 pad 并写状态", EXT.includes("parseStructuredReply(messageText(message)).pad") && EXT.includes("applyReportedPad(pad)") && EXT.includes("const final = stop !== \"toolUse\" && stop !== \"error\" && stop !== \"aborted\""))
+good("情绪：CLI/home 只注入 PAD 上报块，不带聊天结构化", (() => {
+  const i = EXT.indexOf("if (!cloudActive) {")
+  const j = EXT.indexOf("\n    }", i)
+  const block = i >= 0 && j > i ? EXT.slice(i, j) : ""
+  const pin = EXT.indexOf("function padOnlyPromptBlock(")
+  const pj = EXT.indexOf("\n}", pin)
+  const padBlock = pin >= 0 && pj > pin ? EXT.slice(pin, pj) : ""
+  return block.includes("structuredChatEnabled()") && block.includes("padOnlyPromptBlock()") && !padBlock.includes("<inner>") && !padBlock.includes("<reply>") && padBlock.includes("<pad") && EXT.includes('ROLE === "cli" || ROLE === "home"')
+})())
+good("情绪：CLI/home 输出剥离尾部 pad、解析 pad 并替换最终消息（含 toolUse 只剥不记）", EXT.includes("stripMessageTailPad(message)") && EXT.includes("if (final && !cloudActive) applyReportedPad(stripped.pad)") && EXT.includes("if (replacement) return { message: replacement }") && EXT.includes("function assistantVisibleText(") && EXT.includes("function stripMessageTailPad("))
+good("情绪：云端不给状态行/结构化提示/PAD 写入", EXT.includes("stateText(!cloudActive && CHANNEL !== \"group\")") && EXT.includes("if (!cloudActive) {") && EXT.includes("const cloudActive = cloudActiveFor(ctx)") && EXT.includes("if (final && !cloudActive) {"))
 good("情绪：启动同步无状态也生成空展示文档", (() => {
   const i = EXT.indexOf("function syncEmotionDoc(")
   const j = EXT.indexOf("\n}", i)
   const fn = i >= 0 && j > i ? EXT.slice(i, j) : ""
   return !fn.includes("if (!existsSync(EMOTION_STATE_FILE)) return") && fn.includes("renderPadDoc(loaded.state)")
 })())
-good("情绪：归档与时间线只对结构化通道剥离 reply", EXT.includes('if (role === "assistant" && structuredChatEnabled()) text = visibleReply(text).trim()') && EXT.includes('if (role === "assistant" && structuredChatEnabled()) raw = visibleReply(raw)'))
+good("情绪：归档与时间线按通道剥离 reply/pad", EXT.includes('if (role === "assistant") text = assistantVisibleText(text).trim()') && EXT.includes('if (role === "assistant") raw = assistantVisibleText(raw)'))
 good("情绪：QQ 桥接只对 QQ 私聊剥离 reply，空结构化回复兜底", QQBRIDGE.includes("this.channel === \"qq\" ? visibleReply(rawText) : rawText") && QQBRIDGE.includes("emptyStructured") && QQBRIDGE.includes("collected.push(\"……\")"))
 good("情绪：释放带冷却校验", EXT.includes("padReleaseCooldownRemaining(loaded.state, now)") && EXT.includes("刚释放过，还在冷却中"))
 good("情绪：每日回顾提示改成 PAD 语义", !EXT.includes("心情用 mood 工具维护（到期自动失效") && EXT.includes("情绪由 PAD 状态后台维护"))

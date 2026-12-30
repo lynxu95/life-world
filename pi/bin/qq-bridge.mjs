@@ -109,7 +109,7 @@ function afterglowCfg() {
   afterglowCache = { at: now, cfg }
   return cfg
 }
-/** 忙时合并：对方在 AI 处理期间连发多条，结束后先复核再发，避免过时回复 */
+/** 忙时合并：用户在 AI 处理期间连发多条，结束后先复核再发，避免过时回复 */
 function coalesceCfg() {
   const raw = liveBridge().coalesce || {}
   const grace = Number(raw.graceMs)
@@ -720,7 +720,7 @@ class PiSession {
         }
         if (text) {
           if (isToolUse(m)) {
-            // 她要先应一声：这句立刻发出去，不等整轮跑完
+            // AI 要先应一声：这句立刻发出去，不等整轮跑完
             if (!this.ackSent && typeof this.onAck === "function") {
               this.ackSent = true
               try { this.onAck(text) } catch (e) { log("ack handler failed", String(e)) }
@@ -729,7 +729,7 @@ class PiSession {
             this.texts.push(text)
           }
         }
-        // 没说话就直接调工具：桥接不替她开口，安静等最终结果
+        // 没说话就直接调工具：桥接不替 AI 开口，安静等最终结果
         if (isError(m)) log("message_end error", errorMessage(m).slice(0, 120))
         if (isOverflow(m)) this.lastOverflow = true
       }
@@ -1040,13 +1040,13 @@ function armAfterglow(round) {
     try {
       startTyping()
       const texts = await pi.promptWithRecovery([
-        "【余波】对方还没回你，已经过了一会儿。",
-        "不要假装他说话了，也不要重新打招呼。",
+        "【余波】用户还没回你，已经过了一会儿。",
+        "不要假装用户说话了，也不要重新打招呼。",
         "有真要补的就说一两句；没有就只回 [SILENT]。",
         "直接写正文，不要调用 reach_out。",
       ].join("\n"))
       stopTyping()
-      // 生成期间对方回来了：这句余波就作废，别再追着发
+      // 生成期间用户回来了：这句余波就作废，别再追着发
       if (afterglow.seq !== afterglow.userSeq) { log("afterglow cancelled · user returned"); return }
       const text = texts.join("\n").trim()
       if (!text || /^\[SILENT\]$/i.test(text)) { afterglow.round = 0; return }
@@ -1059,10 +1059,10 @@ function armAfterglow(round) {
   log("afterglow armed", round, ag.delayMs)
 }
 
-/** 扩展写的唤醒（闹钟/心跳起源于这个私聊）：直接在本会话里跑一轮，回复发给他 */
+/** 扩展写的唤醒（闹钟/心跳起源于这个私聊）：直接在本会话里跑一轮，回复发给用户 */
 async function wakeFromControl(text, id = "", wakeHint = "") {
   if (!text) return
-  // 这是系统唤醒，不是他回话：别让上一轮的余波接着弹，也别让「先应一声」串到这条
+  // 这是系统唤醒，不是用户回话：别让上一轮的余波接着弹，也别让「先应一声」串到这条
   clearAfterglow()
   pi.onAck = null
   try {
@@ -1117,21 +1117,21 @@ function summarizeAttachments(attachments, media, maxImages = Infinity) {
     ? (images.length === imageAtts.length ? "图片已附在请求里。" : images.length ? "部分图片已附在请求里，其余路径见下面的补充说明。" : "图片路径见下面的补充说明。")
     : ""
   const noteTail = silkVoices.length
-    ? `SILK 语音听不了：可以自己往插件 venv 装解码器（${join(ROOT, "venv/bin/python")} -m pip install pilk），装好让他重发一次；装不了就直说没听清。${imgNote}其它文件路径可直接用 read 工具读。`
+    ? `SILK 语音听不了：可以自己往插件 venv 装解码器（${join(ROOT, "venv/bin/python")} -m pip install pilk），装好让用户重发一次；装不了就直说没听清。${imgNote}其它文件路径可直接用 read 工具读。`
     : `${imgNote}语音可以用 perceive({ path: "…", kind: "audio" }) 听，文件路径可直接用 read 工具读。`
   const notes = attachments.length
-    ? `\n（对方发来 ${attachments.length} 个附件：${attachments.map(describe).join("、")}；${noteTail}）`
-    : (media.length ? `\n（对方发了 ${media.length} 个附件，但都没下载下来。）` : "")
+    ? `\n（用户发来 ${attachments.length} 个附件：${attachments.map(describe).join("、")}；${noteTail}）`
+    : (media.length ? `\n（用户发了 ${media.length} 个附件，但都没下载下来。）` : "")
   return { images, imagePaths, notes }
 }
 /** AI 处理期间收到的私聊：只缓冲，不各自起一轮，避免过时回复 */
 const privatePending = []
-/** 主人按了 /stop：这一轮结束后不要复核、不要继续派发积压；下一条真实消息来了再清掉 */
+/** 用户按了 /stop：这一轮结束后不要复核、不要继续派发积压；下一条真实消息来了再清掉 */
 let privateStopRequested = false
 /** /new 的代数：在途的复核/发送发现代数变了就丢弃，避免旧消息跑到新会话里 */
 let privateEpoch = 0
 function bufferPrivate(msg) {
-  userReturned() // 任何私聊（包括纯表情）都算她回来了：取消上一轮的余波
+  userReturned() // 任何私聊（包括纯表情）都算用户回来了：取消上一轮的余波
   const text = textOf(msg)
   const media = mediaParts(msg)
   if (!text && !media.length) return
@@ -1179,7 +1179,7 @@ async function buildPendingPrompt(batch, hasOld, oldTexts = [], mainText = "") {
   const mainOne = String(mainText || "").replace(/\s+/g, " ").trim().slice(0, 500)
   const oldOne = hasOld ? oldTexts.join(" ").replace(/\s+/g, " ").trim().slice(0, 800) : ""
   const ctx = [mainOne ? `上一条用户消息：「${mainOne}」` : "上一条是附件消息", oldOne ? `你上一条未发出的回复：「${oldOne}」` : ""].filter(Boolean).join("；")
-  const lead = `（投递复核：${ctx}；对方在你处理上一条消息期间或之前又发来下面几条。）`
+  const lead = `（投递复核：${ctx}；用户在你处理上一条消息期间或之前又发来下面几条。）`
   const tail = hasOld
     ? "（投递复核：你上一条回复已经生成但还没有发到 QQ。请结合这些新消息，输出最终要发到 QQ 的内容：可以沿用/补充刚才的回复，也可以重写；不要解释这个过程，不要调用 reach_out；有新消息时不要用 [SILENT] 当默认。）"
     : "（投递复核：请直接回复这些消息；不要解释这个过程，不要调用 reach_out；有新消息时不要用 [SILENT] 当默认。）"
@@ -1238,7 +1238,7 @@ async function reviewWithPending(initialTexts, epoch, mainText) {
 }
 async function handlePrivateNow(msg) {
   if (Number(msg.user_id) !== ownerQQ) return true
-  userReturned() // 纯表情/空消息也算她回来了，先取消余波
+  userReturned() // 纯表情/空消息也算用户回来了，先取消余波
   const epoch = privateEpoch
   // 没有文字也没有可下载附件：直接忽略，别误报「附件没下载下来」
   if (!textOf(msg) && !mediaParts(msg).length) return true
@@ -1253,7 +1253,7 @@ async function handlePrivateNow(msg) {
     return true
   }
   const { images, notes } = summarizeAttachments(attachments, media)
-  /** 读主动发送流水：对方隔很久才回时，让会话知道「我之前发过什么」 */
+  /** 读主动发送流水：用户隔很久才回时，让会话知道「我之前发过什么」 */
 function recentProactiveNote(hours = 12, max = 5) {
   try {
     const dir = join(WORLD, "proactive")
@@ -1276,13 +1276,13 @@ function recentProactiveNote(hours = 12, max = 5) {
     const lines = items.slice(-max).map((r) => {
       const d = new Date(r.t)
       const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
-      // 只做展示清洗；这些内容已经发到 QQ，对方看得到，云端读到不算新增泄露
+      // 只做展示清洗；这些内容已经发到 QQ，用户看得到，云端读到不算新增泄露
       const body = r.kind === "reach"
         ? String(r.text || "").slice(0, 60).replace(/\s+/g, " ")
         : `[${label(r.kind)}] ${String(r.name || "").slice(0, 40)}${r.text ? `：${String(r.text).slice(0, 40).replace(/\s+/g, " ")}` : ""}`
       return `  ${hm} ${body}`
     })
-    return `（你最近主动给他发过：\n${lines.join("\n")}\n）\n`
+    return `（你最近主动给用户发过：\n${lines.join("\n")}\n）\n`
   } catch { return "" }
 }
 
@@ -1290,7 +1290,7 @@ function recentProactiveNote(hours = 12, max = 5) {
   const annotated = `[私聊｜${nameOf(msg)}（QQ ${msg.user_id}）] ${text || "（只有附件，没有文字）"}${notes}\n${proactive}${otherWindowsNote(WORLD)}\n（这是 QQ 私聊：按 system 里的规则回复；直接写正文，不要调用 reach_out。）`
   log("private in", text.slice(0, 60), "attachments", attachments.length)
   startTyping()
-  // 她调工具前先应一声，就把那句立刻发出去；她闷头调工具就不代发，安静等结果
+  // AI 调工具前先应一声，就把那句立刻发出去；AI 闷头调工具就不代发，安静等结果
   let acked = false
   pi.onAck = (ack) => {
     if (acked) return
@@ -1342,7 +1342,7 @@ function recentProactiveNote(hours = 12, max = 5) {
       for (const line of buffered) await sendPrivate(line)
       saveState()
     }
-    // 她选择 [SILENT] 就别 arm 余波：那不是「对方没回」，是她不想接
+    // AI 选择 [SILENT] 就别 arm 余波：那不是「用户没回」，是 AI 不想接
     const ag = afterglowCfg()
     if (replied && ag.enabled && ag.maxRounds > 0) armAfterglow(1)
     return true
@@ -1405,7 +1405,7 @@ function handlePrivate(msg) {
   return run
 }
 
-/** 主人指令：/show 看她在干嘛，/stop 中断当前轮，/new 开新会话 */
+/** 用户指令：/show 看 AI 在干嘛，/stop 中断当前轮，/new 开新会话 */
 async function handleOwnerCommand(msg, cmd) {
   if (Number(msg.user_id) !== Number(ownerQQ)) return
   const reply = (text) => call("send_private_msg", { user_id: ownerQQ, message: text }).catch(() => {})
@@ -1465,7 +1465,7 @@ function isAtBot(msg) {
 }
 function groupTrigger(msg, text) {
   const kws = Array.isArray(groupCfg().keywords) ? groupCfg().keywords : []
-  return isAtBot(msg) || kws.some((k) => String(k).trim() && text.includes(String(k).trim())) || /小铃|铃儿|@铃/.test(text)
+  return isAtBot(msg) || kws.some((k) => String(k).trim() && text.includes(String(k).trim()))
 }
 const groupStates = new Map()
 function groupState(key) {
