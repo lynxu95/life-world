@@ -15,6 +15,18 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.18.26] - 2026-12-30
+
+### 新增
+
+- **看板更新支持选择版本/分支**：侧栏新增版本下拉（列出可切换的 pi 分支-远端与本地 + VERSION，过滤 opencode/旧版等不能自救的分支，标记当前分支），可切换到 `pi-agent-emotion` 这类分支测试、不合格时再切回 `pi-agent-adv`；`lwctl` 新增 `branches [--json] [--fetch]`，`check-update`/`update` 的 `--branch` 支持真正切换分支（无未提交改动时 checkout + ff-only、失败/本地领先时回滚；detached HEAD 拒绝；fetch 带 prune），看板 `/api/update-branches`、`/api/update-check`、`/api/update-run` 接受 `branch` 并持久化已确认目标。新增 `pi/tests/update-branch.test.mjs`。
+
+### 修复
+
+- 切分支安全加固：只允许切到含新版切换能力（`pi/bin/lwctl.mjs` 有 `cmdBranches` 且含 `pi/install.sh`）的 pi 分支，避免切到旧分支后看板降级失去切换入口；切换后校验 HEAD 与远端目标一致，本地领先/分叉时拒绝安装并回滚；install.sh 失败时强制切回、校验 HEAD 并检查旧版重装结果；detached HEAD 下 check-update/branches 不再误报当前分支。
+- 看板更新并发与状态：更新锁检查移出 `await body` 的 TOCTOU 窗口，检查更新与真正更新互斥；脚本启动失败也释放锁；非法/失败目标分支不写入 `update-target.json`；当前分支不在可选列表时下拉兜底到列表内分支；更新结果比旧检查报告新时优先显示结果，避免被更新前报告盖住；启动更新时清掉旧检查报告；检查/更新期间禁用分支下拉，更新前确认文案按是否真的切分支显示。
+- 文档补充 `lwctl check-update --branch` 与分支选择说明。
+
 ## [1.18.25] - 2026-12-22
 
 ### 新增

@@ -227,7 +227,17 @@ bash ~/.local/share/life-world/bin/start-wsl.sh      # WSL（额外提示桥接�
 ~/.local/share/life-world/bin/lwctl update
 ```
 
-只做 `git fetch` + `merge --ff-only` + `install.sh`，`life-world.json`、`worlds/default`、`pi-sessions` 都不动；默认重启看板 / qq / home，加 `--no-restart` 只更新文件。仓库有未提交改动时会拒绝，先 commit / stash。
+只做 `git fetch --prune` + `merge --ff-only` + `install.sh`，`life-world.json`、`worlds/default`、`pi-sessions` 都不动；默认重启看板 / qq / home，加 `--no-restart` 只更新文件。仓库有未提交改动时会拒绝，先 commit / stash。
+
+也可以在看板侧栏底部的「版本」下拉选择目标 pi 分支（如切到 `pi-agent-emotion` 测试，不行再切回 `pi-agent-adv`），或命令行指定分支：
+
+```bash
+~/.local/share/life-world/bin/lwctl branches [--fetch]            # 列可切换的 pi 分支
+~/.local/share/life-world/bin/lwctl update --branch pi-agent-emotion
+~/.local/share/life-world/bin/lwctl update --branch pi-agent-adv      # 回退主分支
+```
+
+只列出/允许切换含 `pi/install.sh` 且 `lwctl` 支持分支切换的 pi 分支（`opencode`、旧分支会被过滤/拒绝）；切换后安装失败会自动切回原分支；本地分支领先远端时拒绝并回滚。
 
 更新失败时命令会打印旧 `HEAD`，按提示回滚即可：
 
@@ -601,8 +611,10 @@ lwctl tail [qq|home|debug]  # 看日志
 lwctl restart [qq|home|gateway|all] # 重启常驻窗口
 lwctl start                 # 起全部常驻（看板 + tmux 里的 qq / home，按平台挑脚本）
 lwctl stop                  # 停全部常驻
+lwctl branches [--json] [--fetch]   # 列可切换的 pi 分支（过滤非 pi/旧分支）
+lwctl check-update --branch <分支>  # 检查目标分支（含是否需要切换分支）
 lwctl update [--no-restart] [--project] [--branch <分支>]
-                            # 拉代码 + 重装脚本/提示词；数据/配置不动，默认重启
+                            # 拉代码（可切换/回退分支）+ 重装脚本/提示词；数据/配置不动，默认重启
 lwctl usage [天数]           # token/费用/云端本地/切换次数
 lwctl board [start|stop|restart|status]  # Web 看板
 lwctl board set <地址> <端口>             # 保存监听设置并重启（如 0.0.0.0 8099）
@@ -629,7 +641,7 @@ lwctl board stop                # 停止
 
 - **概览**：**她此刻**（当前心情来自 `mood` 工具，显示名字、效果与剩余时间）、会话（含「正在忙 · 多久 · 工具」和「中断」按钮）、**模型设置**（含本地/在线/分身/顾问/辅助感知、**本地保护 / 本地锁定**，以及**「生效会话」**——`qq` / `home` / `cli` / `api` 勾选，决定自动切换与两个锁作用于谁）、快捷操作、健康、看板监听、7 天用量、**AI 日程**时间线。
 - **扩展功能**：**机密抽屉总开关**（含抽屉里的文件列表，跳过聊天备份）、**心跳与关怀**（心跳开关、单串时长、随机想起、安静时段）、**Home Assistant**（地址+令牌+播报）、**OpenAI 网关**（BaseURL 地址/端口/模型/token/超时）。
-- 「检查更新」：发现新版本会变成「更新插件（N）」，点一下就更新并自动重启看板。
+- 「检查更新」：发现新版本会变成「更新插件（N）」，点一下就更新并自动重启看板；侧栏「版本」下拉可选择目标 pi 分支，选中别的分支时按钮变成「切换到 xxx」。
 - **记忆**：**记忆星图**（Canvas 3D + 跟随旋转的星云背景 + 中心浓/外侧薄的柔焦雾 + 上层分形云团；中心白色主星是自动注入的 identity 文档——我是谁/心情/用户画像/系统提示词/模型规范/操作规范，主星之间是白色虚线、轻微呼吸发光；主星外还有一圈**辅助文档**（我是谁-待沉淀/我是谁-存档），比主星小一圈，画成空心虚线环 + 亮核、拖一段彗尾、脉冲式发光，像核外电子一样高速绕行（各自一个倾斜的轨道面，转速约主星七倍；待沉淀暖珊瑚，存档冷灰蓝，各自一条极淡虚线连回父星）；长期印象环外推让出这层；内外圈差速旋转（内快外慢，平均速度不变）；印象是金色大星，金色虚线连真实来源；召回边随机跑神经电流，普通边快、金色/琥珀边慢；点击节点沿边放电；悬停降速并聚焦邻居，普通节点与主星悬停都显示标题，主星选中也显示；支持拖拽/缩放/全屏）、**印象墙**（含「立即整理」，不影响 05:00 的每日整理）、FTS5 记忆检索 + **系统提示词**编辑（写入 `identity/系统提示词.md`，和世界规则一起注入 system，标签「系统提示词」，上限 4000 字）、日记/某天（单独一行）、日志、手动快照。
 
 **监听**：默认只绑 `127.0.0.1`；改成 `0.0.0.0` 后局域网内可访问。

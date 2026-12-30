@@ -134,7 +134,7 @@ perceive({ path: "tmp/xxx.mp4", question: "这段视频讲了什么" })
 ~/.local/share/life-world/bin/lwctl board status
 ```
 
-- 页面：概览（她此刻·当前心情 / 会话与子代理 / 今日 / 用量 / 事件 / 模型 / 快捷操作 / 健康）、日程（时间线 / 心跳 / 日志）、记忆（星图 / 印象墙 / 检索 + 系统提示词编辑 / 日记单独一行）、扩展功能（抽屉 / 心跳关怀 / Home Assistant / 网关 / 余波 / 化形）；深浅双主题、星尘/聚光/入场动效（`prefers-reduced-motion` 自动降级）与手机底部导航。
+- 页面：概览（她此刻·当前心情 / 会话与子代理 / 今日 / 用量 / 事件 / 模型 / 快捷操作 / 健康）、日程（时间线 / 心跳 / 日志）、记忆（星图 / 印象墙 / 检索 + 系统提示词编辑 / 日记单独一行）、扩展功能（抽屉 / 心跳关怀 / Home Assistant / 网关 / 余波 / 化形）；侧栏「版本」下拉可在可切换的 pi 分支间更新/回退；深浅双主题、星尘/聚光/入场动效（`prefers-reduced-motion` 自动降级）与手机底部导航。
 - 默认只绑本机；改 `0.0.0.0` 后局域网内可访问。
 - 监听地址 / 端口写在 `life-world.json` 的 `board` 段，环境变量 `LW_BOARD_HOST` / `LW_BOARD_PORT` 优先级更高。
 
@@ -189,7 +189,9 @@ lwctl usage [天数]            # token / 费用 / 切换次数
 lwctl restart [qq|home|gateway|all]  # 重启常驻窗口
 lwctl start                  # 起全部常驻（看板 + tmux 里的 qq / home，按平台挑脚本）
 lwctl stop                   # 停全部常驻
-lwctl update [--no-restart]  # 拉代码 + 重装脚本/提示词；数据/配置不动
+lwctl branches                # 列可切换的 pi 分支（过滤非 pi/旧分支）
+lwctl check-update --branch <分支>  # 检查目标分支（含是否需要切换分支）
+lwctl update [--no-restart] [--branch <分支>]  # 拉代码（可切换/回退分支）+ 重装脚本/提示词；数据/配置不动
 ```
 
 常见问题：

@@ -262,8 +262,10 @@ lwctl tail [qq|home|debug] [行数]   # 看日志
 lwctl restart [qq|home|gateway|all]        # 重启常驻窗口
 lwctl start                        # 起全部常驻（按平台挑 start-*.sh）
 lwctl stop                         # 停全部常驻
+lwctl branches [--json] [--fetch]  # 列可切换的 pi 分支（过滤非 pi/旧分支）
+lwctl check-update --branch <分支> # 检查目标分支（含是否需要切换分支）
 lwctl update [--no-restart] [--project] [--branch <分支>]
-                                   # 拉代码 + 重装脚本/提示词；数据/配置不动，默认重启
+                                   # 拉代码（可切换/回退分支）+ 重装脚本/提示词；数据/配置不动，默认重启
 lwctl usage [天数]                 # 用量：token / 云端本地 / 切换次数
 ```
 
@@ -287,6 +289,8 @@ lwctl board stop
 ```
 
 页面分「概览 / 日程 / 记忆 / 扩展功能」四页，深浅双主题、星尘背景/鼠标聚光/入场动效、桌面左侧竖轨导航、手机底部胶囊导航（星图保持 Canvas 2D）：概览放「她此刻」（当前心情来自 `mood` 工具）、会话/子代理、今日热力、7 天用量、最近事件、模型设置与快捷操作；日程放 AI 日程、心跳/日程与日志；记忆放星图、印象墙、记忆检索 + 系统提示词编辑（`identity/系统提示词.md`，随 system 注入，标签「系统提示词」）、单独一行的日记/某天；扩展放机密抽屉、心跳与关怀、Home Assistant、网关、余波与化形。概览的 **AI 日程**只列 `plan_next` 的闹钟，随机想起不显示。监听地址/端口写在 `life-world.json` 的 `board` 段。
+
+**看板更新选版本**：侧栏底部「版本」下拉（`/api/update-branches`）列出可切换的 pi 分支（过滤非 pi/旧版等缺少切换能力的分支，含本地未推送分支）；可选 `pi-agent-emotion` 这类分支测试，不合格再切回 `pi-agent-adv`。`lwctl branches` 列分支，`check-update/update --branch` 真正切换分支并 ff-only 更新；切换/安装失败、本地分支领先远端时自动回滚，数据/配置不动。
 
 ### 世界快照
 

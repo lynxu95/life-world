@@ -409,15 +409,41 @@ function readVersion(repo, ref) {
 }
 function currentBranch(repo) {
   const cur = String(runGit(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout || "").trim()
-  return cur && cur !== "HEAD" ? cur : "pi-agent-adv"
+  return cur && cur !== "HEAD" ? cur : ""
+}
+const BRANCH_RE = /^[A-Za-z0-9._/-]{1,80}$/
+function validBranchName(s) {
+  const v = String(s || "").trim()
+  return !!v && BRANCH_RE.test(v) && !v.startsWith("-") && !v.includes("..") && !v.endsWith("/") && !v.startsWith("/")
+}
+/** 目标分支必须含 pi/install.sh，且 lwctl 带 branches/--branch 切换能力，避免切到旧分支后看板失去切换入口 */
+function branchSwitchSupport(repo, ref) {
+  if (runGit(repo, ["cat-file", "-e", `${ref}:pi/install.sh`]).status !== 0) return "not-pi"
+  const l = runGit(repo, ["show", `${ref}:pi/bin/lwctl.mjs`])
+  return l.status === 0 && String(l.stdout || "").includes("function cmdBranches") ? "ok" : "no-switch"
+}
+function readBranchArg(args, cmdName) {
+  const bi = args.indexOf("--branch")
+  if (bi < 0) return { ok: true, branch: "" }
+  const v = String(args[bi + 1] || "").trim()
+  if (!v || v.startsWith("-")) return { ok: false, msg: `${cmdName} --branch 需要分支名` }
+  if (!validBranchName(v)) return { ok: false, msg: `分支名不合法：${v}` }
+  return { ok: true, branch: v }
+}
+/** 优先远端 origin/<branch>，其次本地分支（仅未推送的本地分支会落到这里） */
+function resolveBranchTarget(repo, branch) {
+  const remote = `origin/${branch}`
+  if (runGit(repo, ["rev-parse", "--verify", remote]).status === 0) return { ref: remote, remote: true }
+  if (runGit(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).status === 0) return { ref: branch, remote: false }
+  return null
 }
 
 // 只检查、不改任何文件：fetch + 比对本地与远端
 function cmdCheckUpdate(args = []) {
   const json = args.includes("--json")
   const quiet = args.includes("--quiet")
-  const bi = args.indexOf("--branch")
-  const branchArg = bi >= 0 ? String(args[bi + 1] || "").trim() : ""
+  const ba = readBranchArg(args, "check-update")
+  const branchArg = ba.ok ? ba.branch : ""
   const fail = (msg) => {
     // 失败也要落盘：看板靠 checked 时间戳判断「这次检查结束了」
     const payload = { ok: false, error: msg, checked: new Date().toISOString() }
@@ -428,24 +454,33 @@ function cmdCheckUpdate(args = []) {
   }
   const repo = repoPath()
   if (!repo) return fail("找不到仓库路径（$ROOT/repo-path 和 $ROOT/ext 软链都不在）。请重新跑一次 pi/install.sh。")
-  const branch = branchArg || currentBranch(repo)
-  const target = `origin/${branch}`
+  if (!ba.ok) return fail(ba.msg)
+  const curBranch = currentBranch(repo)
+  if (!curBranch) return fail("当前仓库处于 detached HEAD，先切回一个分支再检查更新。")
+  const branch = branchArg || curBranch
   const local = String(runGit(repo, ["rev-parse", "HEAD"]).stdout || "").trim()
-  const fetch = runGit(repo, ["fetch", "origin"])
+  const fetch = runGit(repo, ["fetch", "--prune", "origin"])
   if (fetch.status !== 0) return fail(`git fetch 失败（网络不通？）：${String(fetch.stderr || "").trim()}`)
-  if (runGit(repo, ["rev-parse", "--verify", target]).status !== 0) return fail(`远端没有分支 ${branch}。`)
+  const resolved = resolveBranchTarget(repo, branch)
+  if (!resolved) return fail(`没有分支 ${branch}（远端和本地都不存在）。`)
+  const target = resolved.ref
+  const support = branchSwitchSupport(repo, target)
+  if (support === "not-pi") return fail(`分支 ${branch} 不是 pi 版（缺少 pi/install.sh），不能更新。`)
+  if (support === "no-switch") return fail(`分支 ${branch} 版本过旧，不含看板分支切换功能，不能切换过去（先更新该分支）。`)
   const remote = String(runGit(repo, ["rev-parse", target]).stdout || "").trim()
 
   let behind = 0
   let ahead = 0
-  const counts = String(runGit(repo, ["rev-list", "--left-right", "--count", `HEAD...${target}`]).stdout || "").trim()
-  if (counts) {
-    const [a, b] = counts.split(/\s+/).map(Number)
-    ahead = Number.isFinite(a) ? a : 0
-    behind = Number.isFinite(b) ? b : 0
+  if (resolved.remote) {
+    const counts = String(runGit(repo, ["rev-list", "--left-right", "--count", `HEAD...${target}`]).stdout || "").trim()
+    if (counts) {
+      const [a, b] = counts.split(/\s+/).map(Number)
+      ahead = Number.isFinite(a) ? a : 0
+      behind = Number.isFinite(b) ? b : 0
+    }
   }
   const log = String(runGit(repo, ["log", "--oneline", `HEAD..${target}`]).stdout || "").trim()
-  const commits = log ? log.split("\n").filter(Boolean) : []
+  const commits = resolved.remote && log ? log.split("\n").filter(Boolean) : []
   const dirty = String(runGit(repo, ["status", "--porcelain", "--untracked-files=no"]).stdout || "").trim()
   const currentVersion = readVersion(repo)
   const latestVersion = readVersion(repo, target) || currentVersion
@@ -454,7 +489,9 @@ function cmdCheckUpdate(args = []) {
     ok: true,
     repo,
     branch,
-    current: { version: currentVersion, commit: local.slice(0, 7) },
+    switch: curBranch !== branch,
+    current: { version: currentVersion, commit: local.slice(0, 7), branch: curBranch },
+    target: { branch, version: latestVersion, commit: remote.slice(0, 7), remote: resolved.remote },
     latest: { version: latestVersion, commit: remote.slice(0, 7) },
     behind,
     ahead,
@@ -469,17 +506,20 @@ function cmdCheckUpdate(args = []) {
 
   if (json) {
     console.log(JSON.stringify(report, null, 2))
-    return behind > 0 ? 0 : 1
+    return behind > 0 || report.switch ? 0 : 1
   }
   if (!quiet) {
     const c = `${currentVersion ? "v" + currentVersion + " · " : ""}${report.current.commit}`
     const l = `${latestVersion ? "v" + latestVersion + " · " : ""}${report.latest.commit}`
-    console.log(`当前 ${c}（${branch}）`)
+    console.log(`当前 ${c}（${curBranch}）`)
+    if (report.switch) console.log(`目标分支 ${branch}：${l}（切换分支）`)
     if (behind > 0) {
-      console.log(`远端 ${l}`)
+      console.log(`${resolved.remote ? "远端" : "本地"} ${l}`)
       console.log(`\n落后 ${behind} 个提交${ahead > 0 ? `（本地另有 ${ahead} 个未推送提交）` : ""}：`)
       commits.slice(0, 20).forEach((line) => console.log(`  + ${line}`))
       if (commits.length > 20) console.log(`  ……还有 ${commits.length - 20} 条`)
+    } else if (ahead > 0 && curBranch === branch) {
+      console.log(`⚠ 本地分支领先远端 ${ahead} 个未推送提交，更新会失败（先 push 或处理本地提交）。`)
     } else {
       console.log("✓ 已经是最新版本。")
     }
@@ -487,12 +527,50 @@ function cmdCheckUpdate(args = []) {
       console.log("\n⚠ 仓库有未提交改动，更新前先 commit / stash：")
       report.dirty.slice(0, 10).forEach((line) => console.log(`  ${line}`))
     }
-    if (behind > 0) {
-      console.log(`\n更新：${ROOT}/bin/lwctl update`)
+    if (behind > 0 || report.switch) {
+      console.log(`\n更新：${ROOT}/bin/lwctl update${report.switch ? ` --branch ${branch}` : ""}`)
       console.log("（更新只拉代码、重装脚本与提示词；worlds/default、pi-sessions、life-world.json 都不动）")
     }
   }
-  return behind > 0 ? 0 : 1
+  return behind > 0 || report.switch ? 0 : 1
+}
+
+function cmdBranches(args = []) {
+  const json = args.includes("--json")
+  const repo = repoPath()
+  if (!repo) {
+    const payload = { ok: false, error: "找不到仓库路径" }
+    if (json) console.log(JSON.stringify(payload))
+    else console.error(payload.error)
+    return 2
+  }
+  if (args.includes("--fetch")) runGit(repo, ["fetch", "--prune", "origin"])
+  const cur = currentBranch(repo)
+  const map = new Map()
+  const addRef = (name, ref, commit, fromRemote) => {
+    if (!name || map.has(name)) return
+    // 只列出有 pi/install.sh 且 lwctl 支持分支切换的 pi 分支，避免切到 opencode/旧分支后回不来
+    if (branchSwitchSupport(repo, ref) !== "ok") return
+    map.set(name, { name, version: readVersion(repo, ref), commit: String(commit || "").trim(), current: name === cur, remote: fromRemote })
+  }
+  const r = runGit(repo, ["for-each-ref", "--format=%(refname:short)%09%(objectname:short)", "refs/remotes/origin"])
+  for (const line of String(r.stdout || "").split("\n")) {
+    const [ref, commit] = line.trim().split("\t")
+    if (!ref || !ref.startsWith("origin/") || ref === "origin/HEAD") continue
+    addRef(ref.slice("origin/".length), ref, commit, true)
+  }
+  const rl = runGit(repo, ["for-each-ref", "--format=%(refname:short)%09%(objectname:short)", "refs/heads"])
+  for (const line of String(rl.stdout || "").split("\n")) {
+    const [ref, commit] = line.trim().split("\t")
+    if (!ref) continue
+    // 本地未推送分支也列出来（用本地 commit/版本）；已有远端同名时保留远端条目
+    addRef(ref, ref, commit, false)
+  }
+  const branches = [...map.values()].sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name))
+  const payload = { ok: true, current: cur, branches }
+  if (json) console.log(JSON.stringify(payload))
+  else for (const b of branches) console.log(`${b.current ? "*" : " "} ${b.name}${b.version ? ` v${b.version}` : ""} ${b.commit}${b.remote === false ? "（仅本地）" : ""}`)
+  return 0
 }
 
 function cmdVersion() {
@@ -523,11 +601,11 @@ function cmdUpdate(args = []) {
   let storedMode = ""
   try { storedMode = readFileSync(join(ROOT, "install-mode"), "utf8").trim() } catch { /* ignore */ }
   const project = args.includes("--project") || (!args.includes("--global") && storedMode === "project")
-  const bi = args.indexOf("--branch")
-  const branchArg = bi >= 0 ? String(args[bi + 1] || "").trim() : ""
+  const ba = readBranchArg(args, "update")
+  if (!ba.ok) { console.error(ba.msg); return finish(false, ba.msg) }
+  const branchArg = ba.branch
   const repo = repoPath()
   if (!repo) { console.error("找不到仓库路径：$ROOT/repo-path 和 $ROOT/ext 软链都不在。"); return finish(false, "找不到仓库路径，先重跑一次 pi/install.sh") }
-  if (!existsSync(join(repo, "pi/install.sh"))) { console.error(`当前仓库不是 pi 版（${repo}），先切到 pi-agent-adv 再更新。`); return finish(false, "当前仓库不是 pi 版（缺 pi/install.sh）") }
   // 只看已跟踪文件的改动；未跟踪文件不会因 ff 合并丢失，冲突时 git 会自己拒绝
   const dirty = runGit(repo, ["status", "--porcelain", "--untracked-files=no"])
   if (dirty.status !== 0) { console.error(`git status 失败：${String(dirty.stderr || "").trim()}`); return finish(false, "git status 失败") }
@@ -536,33 +614,104 @@ function cmdUpdate(args = []) {
     return finish(false, "仓库有未提交改动，先 commit / stash")
   }
   const cur = String(runGit(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout || "").trim()
-  const branch = branchArg || (cur && cur !== "HEAD" ? cur : "pi-agent-adv")
+  if (!cur || cur === "HEAD") { console.error("当前仓库处于 detached HEAD，先切回一个分支再更新。"); return finish(false, "仓库处于 detached HEAD，先切回分支") }
+  const curBranch = cur
+  const branch = branchArg || cur
   const old = String(runGit(repo, ["rev-parse", "HEAD"]).stdout || "").trim()
   result.from = old.slice(0, 7)
-  const fetch = runGit(repo, ["fetch", "origin"])
+  result.fromBranch = curBranch
+  result.branch = branch
+  const fetch = runGit(repo, ["fetch", "--prune", "origin"])
   if (fetch.status !== 0) { console.error(`git fetch 失败：${String(fetch.stderr || "").trim()}`); return finish(false, "git fetch 失败（网络不通？）") }
-  const target = `origin/${branch}`
-  if (runGit(repo, ["rev-parse", "--verify", target]).status !== 0) { console.error(`远端没有 ${target}。`); return finish(false, `远端没有分支 ${branch}`) }
-  console.log(`更新 ${branch}：${old.slice(0, 7)} → ${target} …`)
-  const merge = runGit(repo, ["merge", "--ff-only", target])
-  if (merge.status !== 0) {
-    console.error(`快进合并失败（本地和远端分叉了）：\n${String(merge.stderr || merge.stdout || "").trim()}`)
-    console.error(`旧 HEAD：${old}`)
-    return finish(false, `快进合并失败，本地和远端分叉了（旧 HEAD ${old.slice(0, 7)}）`)
+  const resolved = resolveBranchTarget(repo, branch)
+  if (!resolved) { console.error(`没有分支 ${branch}（远端和本地都不存在）。`); return finish(false, `没有分支 ${branch}`) }
+  const target = resolved.ref
+  const support = branchSwitchSupport(repo, target)
+  if (support === "not-pi") {
+    console.error(`分支 ${branch} 不是 pi 版（缺少 pi/install.sh），不能更新。`)
+    return finish(false, `分支 ${branch} 不是 pi 版（缺少 pi/install.sh）`)
   }
-  const neu = String(runGit(repo, ["rev-parse", "HEAD"]).stdout || "").trim()
-  result.to = neu.slice(0, 7)
-  if (neu === old) console.log("代码已经是最新。")
+  if (support === "no-switch") {
+    console.error(`分支 ${branch} 版本过旧，不含看板分支切换功能，不能切换过去（先更新该分支）。`)
+    return finish(false, `分支 ${branch} 不含看板分支切换功能，拒绝切换`)
+  }
+  let switched = false
+  if (curBranch !== branch) {
+    const localRef = runGit(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])
+    const co = localRef.status === 0
+      ? runGit(repo, ["checkout", branch])
+      : runGit(repo, ["checkout", "-b", branch, "--track", target])
+    if (co.status !== 0) {
+      const msg = String(co.stderr || co.stdout || "").trim()
+      console.error(`切换分支失败：${msg}`)
+      return finish(false, `切换分支 ${branch} 失败：${msg.slice(0, 120)}`)
+    }
+    switched = true
+    console.log(`切换分支：${curBranch} → ${branch}`)
+  }
   const cfg = join(ROOT, "life-world.json")
   const before = fileHash(cfg)
   const mode = project ? "--project" : "--global"
   const env = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH || ""}` }
+  const targetCommit = String(runGit(repo, ["rev-parse", target]).stdout || "").trim()
+  let neu = old
+  if (resolved.remote) {
+    console.log(`更新 ${branch}：${old.slice(0, 7)} → ${target} …`)
+    const merge = runGit(repo, ["merge", "--ff-only", target])
+    if (merge.status !== 0) {
+      const msg = String(merge.stderr || merge.stdout || "").trim()
+      console.error(`快进合并失败（本地和远端分叉了）：\n${msg}`)
+      if (switched) runGit(repo, ["checkout", "-f", curBranch])
+      console.error(`旧 HEAD：${old}`)
+      return finish(false, `快进合并失败，本地和远端分叉了（旧 HEAD ${old.slice(0, 7)}）`)
+    }
+    neu = String(runGit(repo, ["rev-parse", "HEAD"]).stdout || "").trim()
+    // 本地分支可能领先/分叉远端：ff-only 会报 Already up to date，但 HEAD 并不是目标提交
+    if (neu !== targetCommit) {
+      console.error(`本地分支 ${branch} 与目标提交不一致（本地可能领先/分叉远端），拒绝安装。`)
+      const rb = switched ? runGit(repo, ["checkout", "-f", curBranch]) : runGit(repo, ["reset", "--hard", old])
+      if (rb.status !== 0) console.error(`自动回滚也失败，请手动恢复旧 HEAD ${old}`)
+      return finish(false, `本地 ${branch} 与远端不一致（旧 HEAD ${old.slice(0, 7)}），已拒绝更新`)
+    }
+  } else {
+    // 仅本地存在的分支：直接用它，不做 ff 合并
+    neu = targetCommit || String(runGit(repo, ["rev-parse", "HEAD"]).stdout || "").trim()
+    console.log(`使用本地分支 ${branch}（${neu.slice(0, 7)}）…`)
+  }
+  result.to = neu.slice(0, 7)
+  result.toBranch = branch
+  if (neu === old) console.log("代码已经是最新。")
+  const rollbackToOld = () => {
+    const rb = switched
+      ? runGit(repo, ["checkout", "-f", curBranch])
+      : runGit(repo, ["reset", "--hard", old])
+    const head = String(runGit(repo, ["rev-parse", "HEAD"]).stdout || "").trim()
+    const codeOk = rb.status === 0 && head === old
+    if (!codeOk) return { codeOk: false, installOk: false }
+    let installOk = false
+    if (existsSync(join(repo, "pi/install.sh"))) {
+      const r = spawnSync("bash", [join(repo, "pi/install.sh"), mode], { stdio: "inherit", env, cwd: repo })
+      installOk = r.status === 0
+    }
+    return { codeOk: true, installOk }
+  }
   console.log(`重装脚本 / 提示词 / 软链（${mode}，不改世界数据与配置）…`)
   const inst = spawnSync("bash", [join(repo, "pi/install.sh"), mode], { stdio: "inherit", env, cwd: repo })
   if (inst.status !== 0) {
-    console.error(`install.sh 失败（exit ${inst.status}）。旧 HEAD：${old}`)
-    console.error(`可回滚：git -C ${repo} reset --hard ${old} && ${join(repo, "pi/install.sh")} ${mode}`)
-    return finish(false, `install.sh 失败（exit ${inst.status}）；回滚：git -C ${repo} reset --hard ${old.slice(0, 7)}`)
+    console.error(`install.sh 失败（exit ${inst.status}），正在回滚…`)
+    const rb = rollbackToOld()
+    if (rb.codeOk) {
+      result.to = old.slice(0, 7)
+      result.toBranch = curBranch
+      if (rb.installOk) {
+        console.error(`已回滚到 ${curBranch}（${old.slice(0, 7)}）。`)
+        return finish(false, `install.sh 失败（exit ${inst.status}），已回滚到 ${curBranch}`)
+      }
+      console.error(`代码已回滚到 ${curBranch}（${old.slice(0, 7)}），但旧版重装也失败，请手动跑 ${join(repo, "pi/install.sh")} ${mode}`)
+      return finish(false, `install.sh 失败（exit ${inst.status}）；代码已回滚到 ${curBranch}，但旧版重装失败，请手动重装`)
+    }
+    console.error(`install.sh 失败（exit ${inst.status}），自动回滚也失败，请手动恢复旧 HEAD ${old}`)
+    return finish(false, `install.sh 失败（exit ${inst.status}），自动回滚失败，旧 HEAD ${old.slice(0, 7)}`)
   }
   const after = fileHash(cfg)
   if (before && after && before === after) console.log("✓ 配置未变（life-world.json 哈希一致）")
@@ -830,6 +979,8 @@ if (!cmd && stdin.isTTY) {
   process.exit(cmdUpdate(arg) ? 0 : 1)
 } else if (cmd === "check-update" || cmd === "check") {
   process.exit(cmdCheckUpdate(arg))
+} else if (cmd === "branches") {
+  process.exit(cmdBranches(arg))
 } else if (cmd === "version" || cmd === "--version" || cmd === "-v") {
   cmdVersion()
 } else {
@@ -849,9 +1000,10 @@ if (!cmd && stdin.isTTY) {
   lwctl stop                         停全部常驻
   lwctl check-update [--json] [--quiet] [--branch <分支>]
                                       只检查有没有新版本，不改任何文件
-                                      --json 输出机器可读结果；--quiet 只给退出码（0 有更新 / 1 最新 / 2 出错）
+                                      --json 输出机器可读结果；--quiet 只给退出码（0 有更新或需切分支 / 1 最新 / 2 出错）
   lwctl update [--no-restart] [--project] [--branch <分支>]
-                                      拉代码 + 重装脚本/提示词；数据/配置不动，默认重启
+                                      拉代码（可切换/回退分支）+ 重装脚本/提示词；数据/配置不动，默认重启
+  lwctl branches [--json] [--fetch]  列可切换的 pi 分支（过滤非 pi/旧分支，看板更新选版本用）
   lwctl version                      打印当前版本与提交
   lwctl usage [天数]                 用量统计（token / 云端本地 / 切换）
   lwctl board [start|stop|restart|status]  Web 看板
