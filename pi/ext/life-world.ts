@@ -917,7 +917,7 @@ function moodTool(params: any): string {
     const st = readEmotionState()
     const e = padEmotion(st.pad)
     const warn = padWarning(st)
-    return `当前情绪：${emotionLabelText(e)}。${warn ? `\n${warn}` : ""}\n到临界想释放时可用 mood({ action: "release" })；释放会让当前情绪值回退 60%。`
+    return `当前情绪：${emotionLabelText(e)}。${warn ? `\n${warn}` : ""}\n到临界想释放时可用 mood({ action: "release" })；释放会让愉悦回退 60%、唤醒回退 90%、掌控回退 40%。`
   }
   if (action === "release") {
     const result = withWorldLock(() => {
@@ -933,7 +933,7 @@ function moodTool(params: any): string {
     })
     return result || "情绪状态写入超时（锁被占用），没改成，稍后再试。"
   }
-  return "action 只能是 status（查看当前情绪）或 release（触发情绪释放，回退 60%）。"
+  return "action 只能是 status（查看当前情绪）或 release（触发情绪释放：愉悦回退 60%、唤醒回退 90%、掌控回退 40%）。"
 }
 
 function currentModelLine(): string {
@@ -7179,11 +7179,11 @@ export default function (pi: ExtensionAPI) {
   if (CHANNEL !== "group") addTool(pi, {
     name: "mood",
     label: "Mood",
-    description: "情绪状态与释放工具。当前情绪由 PAD 状态后台维护（情绪标签与强度会随状态注入），这里可以查看当前情绪，或在情绪到临界/想要释放时触发一次情绪释放：把当前 PAD 值回退 60%。具体释放场景（高潮、大哭、发火等）由你根据当前对话判断，不需要在这里说明类型。",
+    description: "情绪状态与释放工具。当前情绪由 PAD 状态后台维护（情绪标签与强度会随状态注入），这里可以查看当前情绪，或在情绪到临界/想要释放时触发一次情绪释放：愉悦回退 60%、唤醒回退 90%、掌控回退 40%。具体释放场景（高潮、大哭、发火等）由你根据当前对话判断，不需要在这里说明类型。",
     parameters: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["status", "release"], description: "status=查看当前情绪；release=触发情绪释放（回退当前 PAD 的 60%）" },
+        action: { type: "string", enum: ["status", "release"], description: "status=查看当前情绪；release=触发情绪释放（愉悦回退 60%、唤醒回退 90%、掌控回退 40%）" },
       },
       required: ["action"],
     },

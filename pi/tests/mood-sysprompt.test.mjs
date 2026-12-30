@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parsePadOnlyReply, parsePadTag, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
-import { applyPadDelta, buildPadSeries, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padWarning, PAD_CRITICAL_TEXT, PAD_WARN_TEXT, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
+import { applyPadDelta, buildPadSeries, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padWarning, PAD_CRITICAL_TEXT, PAD_EMOTION_LABELS, PAD_WARN_TEXT, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const EXT = readFileSync(join(HERE, "..", "ext", "life-world.ts"), "utf8")
@@ -79,7 +79,7 @@ st = applyPadDelta(st, { p: 0.2, a: 0.2, d: 0.1 }, 1020)
 good("PAD：到 90% 提示立刻触发释放场景", padWarning(st, 1020) === PAD_CRITICAL_TEXT, `${JSON.stringify(st.pad)} ${padWarning(st, 1020)}`)
 const beforeRelease = { ...st.pad }
 const released = releasePadState(st, 1040)
-good("PAD：释放 60%（保留 40%）", Math.abs(released.pad.p - beforeRelease.p * 0.4) < 1e-4 && Math.abs(released.pad.a - beforeRelease.a * 0.4) < 1e-4 && Math.abs(released.pad.d - beforeRelease.d * 0.4) < 1e-4 && released.releaseCount === 1)
+good("PAD：释放按轴 P60%/A90%/D40%（留 40%/10%/60%）", Math.abs(released.pad.p - beforeRelease.p * 0.4) < 1e-4 && Math.abs(released.pad.a - beforeRelease.a * 0.1) < 1e-4 && Math.abs(released.pad.d - beforeRelease.d * 0.6) < 1e-4 && released.releaseCount === 1)
 good("PAD：衰减 30 分钟约为一半", (() => {
   const s = normalizePadState({ pad: { p: 0.8, a: -0.4, d: 0.2 }, updatedAt: new Date(1000).toISOString(), lastReleaseAt: null, releaseCount: 0 }, 1000)
   const d = decayPadState(s, 1000 + 30 * 60_000)
@@ -91,7 +91,65 @@ good("PAD：单轮每轴最多偏移 ±0.25", (() => {
   const s = applyPadDelta(emptyPadState(1000), { p: 9, a: -9, d: 0.1 }, 1000)
   return s.pad.p === 0.25 && s.pad.a === -0.25 && s.pad.d === 0.1
 })())
-good("PAD：平静不挂轻微强度", emotionLabelText(padEmotion({ p: 0, a: 0.2, d: 0 })) === "微动（轻微 · 20%）")
+good("PAD：轻微唤醒按方向匹配", (() => {
+  const got = padEmotion({ p: 0, a: 0.2, d: 0 })
+  return got.label === "警觉" && got.level === "轻微" && got.percent === 20 && emotionLabelText(got) === "警觉（轻微 · 20%）"
+})())
+good("PAD：弱强度正/负向按方向一致匹配", (() => {
+  const cases = [
+    [{ p: 0.2, a: 0, d: 0 }, "开心"],
+    [{ p: 0.2, a: 0.2, d: 0.1 }, "期待"],
+    [{ p: 0.2, a: -0.2, d: 0 }, "放松"],
+    [{ p: -0.2, a: 0.2, d: 0 }, "烦躁"],
+    [{ p: -0.2, a: -0.2, d: 0 }, "厌倦"],
+    [{ p: -0.2, a: 0, d: 0 }, "失望"],
+    [{ p: 0, a: 0.9, d: 0 }, "警觉"],
+  ]
+  return cases.every(([pad, want]) => padEmotion(pad).label === want)
+})())
+good("PAD：强度跨 0.35 平滑过渡不跳词", (() => {
+  const dirs = [[1, 0, 0], [-1, 0, 0], [1, 1, 1], [-1, 1, 0], [-1, 1, -1], [0, 1, 1], [1, -1, 0]]
+  const norm = (v) => { const m = Math.max(...v.map(Math.abs)); return v.map((x) => (x / m) * 0.34) }
+  return dirs.every((d) => {
+    const low = norm(d)
+    const high = low.map((x) => (x / 0.34) * 0.36)
+    return padEmotion({ p: low[0], a: low[1], d: low[2] }).label === padEmotion({ p: high[0], a: high[1], d: high[2] }).label
+  })
+})())
+good("PAD：情绪词表覆盖 45 个标签与 8 个象限，中心点间距>=0.2且自映射", (() => {
+  const labels = PAD_EMOTION_LABELS.map((x) => x.label)
+  const octants = new Set(PAD_EMOTION_LABELS.filter((x) => x.p !== 0 && x.a !== 0 && x.d !== 0).map((x) => `${Math.sign(x.p)}${Math.sign(x.a)}${Math.sign(x.d)}`))
+  const selfOk = PAD_EMOTION_LABELS.every((e) => padEmotion(e).label === e.label)
+  let minD = Infinity
+  for (let i = 0; i < PAD_EMOTION_LABELS.length; i++) for (let j = i + 1; j < PAD_EMOTION_LABELS.length; j++) {
+    const a = PAD_EMOTION_LABELS[i], b = PAD_EMOTION_LABELS[j]
+    minD = Math.min(minD, Math.hypot(a.p - b.p, a.a - b.a, a.d - b.d))
+  }
+  return labels.length === 45 && new Set(labels).size === 45 && octants.size === 8 && selfOk && minD >= 0.2 && ["开心", "兴奋", "得意", "温柔", "难过", "生气", "焦虑", "厌恶", "害羞", "笃定", "思念"].every((x) => labels.includes(x))
+})())
+good("PAD：细分情绪最近邻样例（含偏离中心点）", (() => {
+  const cases = [
+    [{ p: 0.50, a: 0.75, d: 0.20 }, "兴奋"],
+    [{ p: 0.45, a: -0.15, d: -0.30 }, "温柔"],
+    [{ p: -0.70, a: 0.80, d: 0.55 }, "愤怒"],
+    [{ p: -0.50, a: 0.35, d: -0.55 }, "羞耻"],
+    [{ p: -0.20, a: -0.55, d: 0.05 }, "无聊"],
+    [{ p: 0.15, a: 0.10, d: 0.55 }, "笃定"],
+    [{ p: 0.50, a: 0.78, d: 0.15 }, "兴奋"],
+    [{ p: 0.42, a: -0.12, d: -0.28 }, "温柔"],
+    [{ p: -0.65, a: 0.75, d: 0.50 }, "愤怒"],
+    [{ p: -0.45, a: 0.32, d: -0.50 }, "羞耻"],
+    [{ p: -0.18, a: -0.50, d: 0.05 }, "无聊"],
+    [{ p: 0.12, a: 0.08, d: 0.50 }, "笃定"],
+  ]
+  return cases.every(([pad, want]) => padEmotion(pad).label === want)
+})())
+good("PAD：非有限数/越界输入安全钳制", (() => {
+  const inf = padEmotion({ p: Infinity, a: 0, d: 0 })
+  const nan = padEmotion({ p: NaN, a: "x", d: undefined })
+  const big = padEmotion({ p: 5, a: 5, d: 5 })
+  return inf.label === "平静" && inf.percent === 0 && nan.label === "平静" && big.percent === 100 && big.level === "强烈" && Number.isFinite(big.intensity)
+})())
 good("PAD：冷却期内抑制 90% 临界提示", padWarning(normalizePadState({ pad: { p: 0.9, a: 0.9, d: 0.2 }, updatedAt: new Date(2000).toISOString(), lastReleaseAt: new Date(2000).toISOString() }, 3000), 3000) === PAD_WARN_TEXT)
 good("PAD：展示文档可生成且保留最近更新时间", (() => {
   const doc1 = renderPadDoc(st, 1040)
@@ -192,6 +250,7 @@ good("情绪：PAD 历史落盘与释放标记", EXT.includes('const EMOTION_HIS
 good("情绪：lwboard 暴露 /api/emotion 轨迹接口", LWBOARD.includes('url.pathname === "/api/emotion"') && LWBOARD.includes("buildPadSeries(events") && LWBOARD.includes('join(WORLD, "identity", "情绪-历史.jsonl")') && LWBOARD.includes("points: series.points"))
 good("看板：此刻模块用 PAD 三维图替换短期印象", BOARD.includes('id="pad-chart"') && BOARD.includes('id="pad-range"') && BOARD.includes("padProject") && BOARD.includes("/api/emotion?hours=") && BOARD.includes("renderEmotionSnapshot") && !BOARD.includes('id="now-imps"') && !BOARD.includes("loadNowImps"))
 good("看板：三维图有请求乱序/悬停刷新保护与不可见暂停", BOARD.includes("padReqSeq") && BOARD.includes("if (seq !== padReqSeq || reqHours !== PAD_VIEW.hours) return") && BOARD.includes("setPadHover(null)") && BOARD.includes("h.pt === padHover.pt") && BOARD.includes("IntersectionObserver"))
+good("看板：三维图拖动方向正确且精细绘制（渐变/刻度/箭头/投影）", BOARD.includes("padYaw = padDrag.yaw - dx * 0.008") && !BOARD.includes("padYaw = padDrag.yaw + dx") && BOARD.includes("Array.isArray(c1) ? c1 : padRgb(c1)") && BOARD.includes("padRgbCss") && BOARD.includes("BUCKETS = 12") && BOARD.includes("arrow({ p: 1, a: 0, d: 0 }") && BOARD.includes("ctx.setLineDash([2, 3])") && BOARD.includes("Math.min(3, window.devicePixelRatio || 1)"))
 
 // —— 系统提示词源码断言 ——
 good("系统提示词：常量与注入标签", EXT.includes('const SYSTEM_PROMPT_FILE = join(IDENTITY_DIR, "系统提示词.md")') && EXT.includes('const SYSTEM_PROMPT_MARK = "## 系统提示词"'))

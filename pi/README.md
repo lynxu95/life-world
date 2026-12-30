@@ -292,9 +292,11 @@ lwctl board stop
 
 **看板更新选版本（v1.19）**：更新栏新增版本下拉（`/api/update-branches`），可切换到远程分支（如 `pi-agent-emotion`）测试或切回 `pi-agent-adv`；`lwctl branches` 列分支，`check-update/update --branch` 真正切换分支并 ff-only 更新，数据/配置不动。
 
+**PAD 情绪标签（v1.19.3）**：45 个情绪词坐标表 + 连续最近邻匹配；按当前强度等比缩放中心点后比距离（弱强度主要看方向，强度提升平滑过渡到绝对坐标）；强度 <0.15 返回「平静」基线。
+
 **PAD 情绪轨迹（v1.19.2）**：每次 PAD 更新/释放会追加 `identity/情绪-历史.jsonl`（超 256KB 自动裁剪最近 14 天 / 2000 条）；`/api/emotion?hours=` 用 `buildPadSeries` 把事件按 30 分钟半衰期展开成衰减轨迹返回，`/api/overview` 带结构化 `emotion` 快照。看板「此刻」右侧 Canvas 2D 三维坐标系画 P/A/D 悬浮折线（支持拖动旋转、滚轮缩放、双击复位、悬停读数、释放菱形、80% 阈值八面体、当前点光环与地面投影），左侧为当前情绪与三轴状态条。
 
-**结构化聊天与 PAD 情绪（v1.19）**：QQ 私聊里模型最终回复按 `<inner>…<pad p="…" a="…" d="…">…</pad></inner><reply>…</reply>` 输出，桥接只发 `<reply>`、归档/时间线只留可见回复；CLI 终端和 home 会话不要求 `<inner>/<reply>`，只在最终回复末尾另起一行附 `<pad p="…" a="…" d="…">可选一句原因</pad>`（`parsePadOnlyReply` 只认末尾标签），`message_end` 解析后替换最终消息去掉标签，归档/时间线同样只留正文；`pi/bin/pad-state.mjs` 把 PAD 偏移限幅累积、衰减、换算成情绪标签注入状态行（80%「有些沉沦，想要释放」/ 90%「已到临界，立刻触发释放场景」）；`mood` 工具提供 `status` 查看与 `release` 释放（PAD 回退 60% + 冷却）。
+**结构化聊天与 PAD 情绪（v1.19）**：QQ 私聊里模型最终回复按 `<inner>…<pad p="…" a="…" d="…">…</pad></inner><reply>…</reply>` 输出，桥接只发 `<reply>`、归档/时间线只留可见回复；CLI 终端和 home 会话不要求 `<inner>/<reply>`，只在最终回复末尾另起一行附 `<pad p="…" a="…" d="…">可选一句原因</pad>`（`parsePadOnlyReply` 只认末尾标签），`message_end` 解析后替换最终消息去掉标签，归档/时间线同样只留正文；`pi/bin/pad-state.mjs` 把 PAD 偏移限幅累积、衰减，并按 45 个情绪词的 PAD 坐标表最近邻换算成情绪标签注入状态行（80%「有些沉沦，想要释放」/ 90%「已到临界，立刻触发释放场景」）；`mood` 工具提供 `status` 查看与 `release` 释放（愉悦回退 60%、唤醒回退 90%、掌控回退 40% + 冷却）。
 
 ### 世界快照
 

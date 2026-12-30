@@ -6,7 +6,7 @@
 export const PAD_VERSION = 2
 export const PAD_WARN = 0.8
 export const PAD_CRITICAL = 0.9
-export const PAD_RELEASE_KEEP = 0.4 // 释放 60% 当前值 → 保留 40%
+export const PAD_RELEASE_KEEP = { p: 0.4, a: 0.1, d: 0.6 } // 释放：P 释放 60% / A 释放 90% / D 释放 40%（保留 40% / 10% / 60%）
 export const PAD_STEP_LIMIT = 0.25 // 单轮偏移上限，防情绪瞬移
 export const PAD_HALF_LIFE_MS = 30 * 60_000 // 30 分钟衰减一半
 export const PAD_RELEASE_COOLDOWN_MS = 5 * 60_000
@@ -67,25 +67,84 @@ export function padReleaseCooldownRemaining(state, now = Date.now()) {
   return Math.max(0, PAD_RELEASE_COOLDOWN_MS - (now - last))
 }
 
+// PAD 情绪词坐标表：8 个象限的经典 PAD 情绪（Mehrabian） + 常用细分情绪词。
+// 坐标是 [-1,1] 的 P/A/D 中心点；周围按最近邻匹配，强度另由 level 表示。
+export const PAD_EMOTION_LABELS = [
+  // +P +A（愉悦 · 高唤醒）
+  { label: "开心", p: 0.55, a: 0.30, d: 0.20 },
+  { label: "兴奋", p: 0.50, a: 0.75, d: 0.20 },
+  { label: "得意", p: 0.50, a: 0.45, d: 0.65 },
+  { label: "自豪", p: 0.55, a: 0.25, d: 0.60 },
+  { label: "期待", p: 0.40, a: 0.55, d: 0.15 },
+  { label: "好奇", p: 0.18, a: 0.60, d: 0.02 },
+  { label: "惊喜", p: 0.55, a: 0.70, d: -0.15 },
+  { label: "感动", p: 0.55, a: 0.35, d: -0.15 },
+  { label: "依赖", p: 0.45, a: 0.25, d: -0.50 },
+  { label: "思念", p: 0.25, a: 0.15, d: -0.35 },
+  // +P -A（愉悦 · 低唤醒）
+  { label: "满足", p: 0.55, a: -0.15, d: 0.35 },
+  { label: "放松", p: 0.45, a: -0.45, d: 0.15 },
+  { label: "安心", p: 0.35, a: -0.25, d: 0.20 },
+  { label: "温柔", p: 0.45, a: -0.15, d: -0.30 },
+  // -P +A（不悦 · 高唤醒）
+  { label: "生气", p: -0.55, a: 0.65, d: 0.45 },
+  { label: "愤怒", p: -0.72, a: 0.82, d: 0.58 },
+  { label: "烦躁", p: -0.40, a: 0.45, d: 0.20 },
+  { label: "厌恶", p: -0.65, a: 0.30, d: 0.30 },
+  { label: "轻蔑", p: -0.45, a: 0.15, d: 0.55 },
+  { label: "嫉妒", p: -0.60, a: 0.30, d: -0.20 },
+  { label: "焦虑", p: -0.35, a: 0.65, d: -0.45 },
+  { label: "紧张", p: -0.20, a: 0.65, d: -0.25 },
+  { label: "害怕", p: -0.55, a: 0.75, d: -0.60 },
+  { label: "不安", p: -0.20, a: 0.35, d: -0.45 },
+  { label: "委屈", p: -0.45, a: 0.15, d: -0.40 },
+  { label: "羞耻", p: -0.50, a: 0.35, d: -0.55 },
+  { label: "愧疚", p: -0.40, a: 0.20, d: -0.15 },
+  // -P -A（不悦 · 低唤醒）
+  { label: "难过", p: -0.55, a: -0.35, d: -0.35 },
+  { label: "悲伤", p: -0.70, a: -0.45, d: -0.50 },
+  { label: "低落", p: -0.40, a: -0.45, d: -0.25 },
+  { label: "失望", p: -0.55, a: -0.08, d: -0.12 },
+  { label: "孤独", p: -0.55, a: -0.10, d: -0.45 },
+  { label: "无助", p: -0.35, a: -0.05, d: -0.60 },
+  { label: "厌倦", p: -0.30, a: -0.40, d: -0.05 },
+  { label: "无聊", p: -0.20, a: -0.55, d: 0.05 },
+  { label: "疲惫", p: -0.20, a: -0.50, d: -0.25 },
+  { label: "麻木", p: -0.25, a: -0.35, d: 0.15 },
+  { label: "冷漠", p: -0.10, a: -0.30, d: 0.35 },
+  // 中性 P（唤醒 / 掌控主导）
+  { label: "专注", p: 0.10, a: 0.40, d: 0.35 },
+  { label: "警觉", p: 0.00, a: 0.65, d: 0.10 },
+  { label: "安静", p: 0.00, a: -0.45, d: 0.00 },
+  { label: "笃定", p: 0.15, a: 0.10, d: 0.55 },
+  { label: "迷茫", p: -0.10, a: 0.15, d: -0.45 },
+  { label: "害羞", p: 0.10, a: 0.35, d: -0.35 },
+  { label: "敬畏", p: 0.05, a: 0.60, d: -0.45 },
+]
+
+const clampAxis = (v) => {
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.max(-1, Math.min(1, n)) : 0
+}
+
 export function padEmotion(pad) {
-  const p = Number(pad?.p) || 0, a = Number(pad?.a) || 0, d = Number(pad?.d) || 0
+  const p = clampAxis(pad?.p), a = clampAxis(pad?.a), d = clampAxis(pad?.d)
   const intensity = padIntensity({ p, a, d })
   const percent = Math.round(intensity * 100)
   let label = "平静"
   if (intensity >= 0.15) {
-    if (p >= 0.15) {
-      if (a >= 0.2) label = d >= 0.25 ? "得意" : "兴奋"
-      else if (a <= -0.15) label = "放松"
-      else label = "开心"
-    } else if (p <= -0.15) {
-      if (a >= 0.2) label = d >= 0.15 ? "生气" : "焦躁"
-      else if (a <= -0.15) label = "低落"
-      else label = d >= 0.15 ? "烦躁" : "委屈"
-    } else if (a >= 0.3) label = "警觉"
-    else if (a <= -0.3) label = "安静"
-    else if (d >= 0.35) label = "笃定"
-    else if (d <= -0.35) label = "不安"
-    if (label === "平静") label = "微动"
+    // 连续最近邻：按当前强度等比缩放每个情绪中心点（最多缩到中心本身）。
+    // 弱强度时主要看情绪方向，强度上来后平滑过渡到绝对坐标，不在阈值处跳变。
+    let best = "平静"
+    let bestDist = Infinity
+    for (const e of PAD_EMOTION_LABELS) {
+      const eInt = Math.max(Math.abs(e.p), Math.abs(e.a), Math.abs(e.d))
+      const k = eInt > 0 ? Math.min(1, intensity / eInt) : 0
+      const dp = p - e.p * k, da = a - e.a * k, dd = d - e.d * k
+      const dist = dp * dp + da * da + dd * dd
+      if (dist < bestDist) { bestDist = dist; best = e.label }
+    }
+    label = best
   }
   const level = intensity >= 0.75 ? "强烈" : intensity >= 0.45 ? "明显" : intensity >= 0.15 ? "轻微" : ""
   return { label, level, intensity, percent }
@@ -124,15 +183,15 @@ export function applyPadDelta(state, delta, now = Date.now()) {
   }
 }
 
-/** 情绪释放：当前各轴数值释放 60%（保留 40%） */
+/** 情绪释放：P 愉悦释放 60%（留 40%）、A 唤醒释放 90%（留 10%）、D 掌控释放 40%（留 60%） */
 export function releasePadState(state, now = Date.now()) {
   const s = decayPadState(state, now)
   return {
     ...s,
     pad: {
-      p: round4(s.pad.p * PAD_RELEASE_KEEP),
-      a: round4(s.pad.a * PAD_RELEASE_KEEP),
-      d: round4(s.pad.d * PAD_RELEASE_KEEP),
+      p: round4(s.pad.p * PAD_RELEASE_KEEP.p),
+      a: round4(s.pad.a * PAD_RELEASE_KEEP.a),
+      d: round4(s.pad.d * PAD_RELEASE_KEEP.d),
     },
     lastReleaseAt: new Date(now).toISOString(),
     releaseCount: (s.releaseCount || 0) + 1,
