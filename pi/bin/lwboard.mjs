@@ -17,7 +17,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { backupWorld, backupLog, backupSize } from "./world-backup.mjs"
 import { usageStats } from "./usage-stats.mjs"
 import { appendCommand, waitAck } from "./control-queue.mjs"
-import { buildPadSeries, decayPadState, emotionLabelText, normalizePadState, padEmotion, padTriggerIntensity, padWarning, pendingReleaseLabel, PAD_EMOTION_LABELS, PAD_FAST_HALF_LIFE_MS, PAD_RELEASE_ROUNDS, PAD_SLOW_COUPLING, PAD_SLOW_HALF_LIFE_MS } from "./pad-state.mjs"
+import { buildPadSeries, decayPadState, emotionLabelText, normalizePadState, padEmotion, padTriggerIntensity, padWarning, pendingReleaseLabel, PAD_EMOTION_LABELS, PAD_FAST_HALF_LIFE_MS, PAD_RELEASE_ROUNDS, PAD_RELEASE_TIMEOUT_MS, PAD_SLOW_COUPLING, PAD_SLOW_HALF_LIFE_MS } from "./pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = process.env.LIFE_WORLD_ROOT || join(homedir(), ".local/share/life-world")
@@ -189,11 +189,13 @@ function readEmotionHistory() {
         const slow = srcSlow
           ? { p: clampAxis(srcSlow.p), a: clampAxis(srcSlow.a), d: clampAxis(srcSlow.d) }
           : { p: fast.p * PAD_SLOW_COUPLING, a: fast.a * PAD_SLOW_COUPLING, d: fast.d * PAD_SLOW_COUPLING }
+        const holdRaw = Date.parse(String(e?.holdUntil || ""))
         out.push({
           t: new Date(t).toISOString(),
           fast,
           slow,
           kind: typeof e?.kind === "string" ? e.kind : "",
+          ...(Number.isFinite(holdRaw) ? { holdUntil: new Date(holdRaw).toISOString() } : {}),
         })
       } catch { /* ignore bad line */ }
     }
@@ -209,7 +211,15 @@ function emotionHistoryForSeries(now) {
     if (raw) {
       const rawState = normalizePadState(raw, now)
       if (rawState.fast.p || rawState.fast.a || rawState.fast.d || rawState.slow.p || rawState.slow.a || rawState.slow.d) {
-        events.push({ t: rawState.updatedAt, fast: rawState.fast, slow: rawState.slow, kind: "" })
+        const pr = rawState.pendingRelease
+        const lastAt = pr ? Date.parse(pr.lastAt || pr.calledAt) : NaN
+        events.push({
+          t: rawState.updatedAt,
+          fast: rawState.fast,
+          slow: rawState.slow,
+          kind: pr ? "release-hold" : "",
+          ...(pr && Number.isFinite(lastAt) ? { holdUntil: new Date(lastAt + PAD_RELEASE_TIMEOUT_MS).toISOString() } : {}),
+        })
       }
     }
   }

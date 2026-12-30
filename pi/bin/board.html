@@ -1244,7 +1244,7 @@ section.now{border-radius:32px 32px 32px 12px}
                   <span class="pad-legend-slow"><i></i>慢层轨迹</span>
                   <span class="pad-legend-field" title="当前情绪在 ALMA 24 个情绪坐标中的局部场域（半径取到最近邻情绪中心的一半）"><i></i>情绪场</span>
                   <span class="pad-legend-release"><i></i>释放</span>
-                  <span class="pad-legend-warn" title="只看唤醒 A：0.6 提醒释放倾向 / 0.8 情感宣泄 / 0.9 情感爆发"><i></i>A 释放阈值</span>
+                  <span class="pad-legend-warn" title="只看唤醒 A：0.6 涌动提醒 / 0.8 宣泄解禁 / 0.9 爆发解禁"><i></i>A 释放阈值</span>
                 </div>
               </div>
             </div>
@@ -3141,7 +3141,7 @@ function drawPadChart(ts = performance.now()) {
     ctx.fillText(ax.label, tx, ty)
     ctx.restore()
   }
-  // A 轴释放阈值（只看唤醒 A）：0.6 提醒释放倾向 / 0.8 情感宣泄 / 0.9 情感爆发
+  // A 轴释放阈值（只看唤醒 A）：0.6 涌动提醒 / 0.8 宣泄解禁 / 0.9 爆发解禁
   const aThresholds = [
     { v: 0.6, label: "0.6", alpha: 0.42, dash: [2, 4] },
     { v: 0.8, label: "0.8 宣泄", alpha: 0.72, dash: [3, 4] },

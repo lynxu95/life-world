@@ -325,7 +325,7 @@ export function notePadReleaseRound(state, now = Date.now(), scope = "") {
   if (!Number.isFinite(lastAt) || now - lastAt >= PAD_RELEASE_TIMEOUT_MS) {
     return { state: decayPadState(raw, now), pending: false, completed: false, failed: true, tier: pr.tier }
   }
-  if (pr.scope && scope && pr.scope !== scope) {
+  if (pr.scope && pr.scope !== scope) {
     return { state: decayPadState(raw, now), pending: true, completed: false, failed: false, skipped: true, tier: pr.tier, rounds: pr.rounds }
   }
   const dec = decayPadState(raw, now)

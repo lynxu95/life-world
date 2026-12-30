@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 import { createRequire } from "node:module"
 import { parsePadOnlyReply, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
-import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, notePadReleaseRound, padEmotion, padReleaseCooldownRemaining, padTriggerIntensity, padWarning, pendingReleaseLabel, renderPadDoc, startPadRelease, PAD_CATHARSIS, PAD_CATHARSIS_TEXT, PAD_CRITICAL, PAD_CRITICAL_TEXT, PAD_RELEASE_ROUNDS, PAD_RELEASE_TIMEOUT_MS } from "../bin/pad-state.mjs"
+import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, notePadReleaseRound, padEmotion, padTriggerIntensity, padWarning, pendingReleaseLabel, renderPadDoc, startPadRelease, PAD_CATHARSIS_TEXT, PAD_CRITICAL_TEXT, PAD_RELEASE_ROUNDS, PAD_RELEASE_TIMEOUT_MS } from "../bin/pad-state.mjs"
 
 /**
  * life-world · pi 版
@@ -814,7 +814,7 @@ function readEmotionState(now = Date.now()): any {
   return decayPadState(normalizePadState(raw, now), now)
 }
 function readEmotionStateStrict(now = Date.now()): { ok: boolean; state?: any; msg?: string } {
-  // 返回未衰减的原始状态（保留真实 updatedAt）；写入/展示前由 applyPadDelta / releasePadState / renderPadDoc 各自衰减
+  // 返回未衰减的原始状态（保留真实 updatedAt）；写入/展示前由 applyPadDelta / startPadRelease / notePadReleaseRound / renderPadDoc 各自衰减
   if (!existsSync(EMOTION_STATE_FILE)) return { ok: true, state: emptyPadState(now) }
   try {
     const raw = JSON.parse(readFileSync(EMOTION_STATE_FILE, "utf8"))
@@ -1000,13 +1000,13 @@ function moodTool(params: any): string {
       const decayed = decayPadState(loaded.state, now)
       if (decayed.pendingRelease) {
         const pl = pendingReleaseLabel(decayed.pendingRelease)
-        return `正在${pl}中：已完成 ${decayed.pendingRelease.rounds}/${PAD_RELEASE_ROUNDS} 轮，继续当前释放；10 分钟没有新回复会判定失败并恢复原值自然回落。`
+        return `正在${pl}：已完成 ${decayed.pendingRelease.rounds}/${PAD_RELEASE_ROUNDS} 轮，继续当前释放；10 分钟没有新回复会判定失败并恢复原值自然回落。`
       }
       const res = startPadRelease(decayed, now, releaseScope())
       if (!res.ok) {
         if (res.reason === "below") return "还没到宣泄点：唤醒 A 需达到 0.8 才解禁，释放被拒绝；继续等情绪积累。"
         if (res.reason === "cooldown") return `刚释放过，还在冷却中（约 ${Math.ceil((res.cooling || 0) / 1000)} 秒后再试）。`
-        if (res.reason === "pending") return `正在${pendingReleaseLabel(res.pending)}中，先完成当前释放。`
+        if (res.reason === "pending") return `正在${pendingReleaseLabel(res.pending)}，先完成当前释放。`
         return "现在不能释放。"
       }
       persistEmotionState(res.state, "release-hold")
@@ -5695,6 +5695,7 @@ export default function (pi: ExtensionAPI) {
     wakeQueuedThisTurn = false
     markIdleBeforeTurn()
     setAgentBusy(true)
+    turnAfterglow = false
     settlePendingRelease()
     // 脚本级兜底：当前模型探活失败就自动切另一个（不依赖模型自己判断）
     await ensureModelAlive(ctx)

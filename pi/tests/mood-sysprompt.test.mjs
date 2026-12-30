@@ -85,11 +85,19 @@ const slowBefore = { ...st.slow }
 const started = startPadRelease(st, 1000, "cli:cli")
 good("PAD：A≥0.8 可开始释放并进入冻结（tier=catharsis，冻结调用时值）", started.ok === true && started.tier === "catharsis" && started.state.pendingRelease?.tier === "catharsis" && started.state.pendingRelease.rounds === 0 && started.state.fast.p === cathBefore.p && started.state.fast.a === cathBefore.a && started.state.fast.d === cathBefore.d && padWarning(started.state, 1000) === "" && pendingReleaseLabel(started.state.pendingRelease) === "情绪宣泄中")
 good("PAD：低于 0.8 调用 release 被拒绝", (() => { const low = mkState({ p: 0.9, a: 0.7, d: 0.5 }, { p: 0, a: 0, d: 0 }, 1000); const r = startPadRelease(low, 1000, "cli:cli"); return r.ok === false && r.reason === "below" })())
-good("PAD：冻结期间忽略新的 <pad> 偏移、重复调用被拒绝、异会话回复不推进轮次", (() => {
+good("PAD：冻结期间忽略新的 <pad> 偏移、重复调用被拒绝、异/空会话不推进轮次、慢层仍按 pinned-fast 演化", (() => {
   const same = applyPadDelta(started.state, { p: 0.2, a: 0.2, d: 0.2 }, 1001)
   const again = startPadRelease(started.state, 1001, "cli:cli")
   const other = notePadReleaseRound(started.state, 1001, "qq:other")
-  return same.fast.p === cathBefore.p && same.fast.a === cathBefore.a && same.fast.d === cathBefore.d && again.ok === false && again.reason === "pending" && other.skipped === true && other.state.pendingRelease.rounds === 0
+  const nos = notePadReleaseRound(started.state, 1001, "")
+  const later = decayPadState(started.state, 1000 + 5 * 60_000)
+  return same.fast.p === cathBefore.p && same.fast.a === cathBefore.a && same.fast.d === cathBefore.d && again.ok === false && again.reason === "pending" && other.skipped === true && other.state.pendingRelease.rounds === 0 && nos.skipped === true && later.fast.a === cathBefore.a && later.slow.a > started.state.slow.a && later.pendingRelease?.rounds === 0
+})())
+good("PAD：pendingRelease 非法值归一化（tier/rounds/scope/lastAt）", (() => {
+  const bad = normalizePadState({ version: 3, fast: { p: 0.2, a: 0.8, d: 0.1 }, slow: { p: 0, a: 0, d: 0 }, updatedAt: new Date(1000).toISOString(), pendingRelease: { tier: "nope", calledAt: new Date(1000).toISOString() } }, 1000)
+  const clamped = normalizePadState({ version: 3, fast: { p: 0.2, a: 0.8, d: 0.1 }, slow: { p: 0, a: 0, d: 0 }, updatedAt: new Date(1000).toISOString(), pendingRelease: { tier: "burst", calledAt: new Date(1000).toISOString(), lastAt: new Date(1000).toISOString(), rounds: 99, scope: "x".repeat(100) } }, 1000)
+  const noLast = normalizePadState({ version: 3, fast: { p: 0, a: 0, d: 0 }, slow: { p: 0, a: 0, d: 0 }, updatedAt: new Date(1000).toISOString(), pendingRelease: { tier: "catharsis", calledAt: "bad", lastAt: "bad" } }, 1000)
+  return bad.pendingRelease === null && clamped.pendingRelease?.rounds === PAD_RELEASE_ROUNDS - 1 && clamped.pendingRelease?.scope?.length === 60 && noLast.pendingRelease === null
 })())
 const r1 = notePadReleaseRound(started.state, 1001, "cli:cli")
 const r2 = notePadReleaseRound(r1.state, 1002, "cli:cli")
@@ -367,7 +375,7 @@ good("情绪：PAD 上报指令三轴独立、含负向锚点且强调负值不�
   return fn.includes("每条最终回复都必须带完整的 <pad ...>...</pad>") && fn.includes("不要写成 [pad]") && fn.includes("三轴各自独立判断") && fn.includes("±0.05 小幅、±0.15 中幅、±0.25 强") && fn.includes("多数回合不超过 0.1") && fn.includes("负值只表示方向") && fn.includes("不代表不好") && fn.includes("被否定/冷落/无聊/被冒犯 → −") && fn.includes("兴奋/紧张/被戳中/来劲 → +") && fn.includes("被牵着走/被命令/顺从/没把握 → −") && fn.includes("用户吩咐做琐事 → p=0.00 a=-0.05 d=-0.08") && fn.includes("p=0.03 a=-0.10 d=0.00") && !fn.includes("以 <pad ...>...</pad> 结尾") && st.includes("...padReportRules()") && po.includes("...padReportRules()") && st.includes("<pad> 只能放在 <inner> 里一次") && po.includes("最后检查一遍")
 })())
 good("情绪：释放提示/工具文档按 A 解锁、情绪宣泄/情绪爆发中与三轮冻结超时", EXT.includes("情感宣泄已解禁") && EXT.includes("情感爆发已解禁") && EXT.includes("也可不调用") && EXT.includes("情绪宣泄中") && EXT.includes("情绪爆发中") && EXT.includes("10 分钟没有新回复") && EXT.includes("P×0.4 / A×0.6 / D×0.4") && EXT.includes("A 与 D 直接降到 -0.3") && EXT.includes("还没到宣泄点") && EXT.includes("冻结在调用时的极限值") && EXT.includes("连续 3 轮") && !EXT.includes("要求尽快释放") && !EXT.includes("要求立刻释放"))
-good("情绪：张力模型只把偏移加到快层、冻结期间忽略偏移并推进轮次", EXT.includes("applyPadDelta(raw, delta, now)") && EXT.includes("handlePadTurn(stripped.pad, turnAfterglow)") && EXT.includes("if (afterglow) return true") && EXT.includes("notePadReleaseRound(raw, now, releaseScope())") && EXT.includes("pendingReleaseLabel"))
+good("情绪：张力模型只把偏移加到快层、冻结期间忽略偏移并推进轮次", EXT.includes("applyPadDelta(raw, delta, now)") && EXT.includes("handlePadTurn(stripped.pad, turnAfterglow)") && EXT.includes("if (afterglow) return true") && EXT.includes("notePadReleaseRound(raw, now, releaseScope())") && EXT.includes("pendingReleaseLabel") && EXT.includes("正在${pl}：") && !EXT.includes("正在${pl}中") && !EXT.includes("正在${pendingReleaseLabel(res.pending)}中"))
 good("情绪：lwboard 暴露 /api/emotion 轨迹接口与 ALMA 24 个情绪坐标", LWBOARD.includes('url.pathname === "/api/emotion"') && LWBOARD.includes("buildPadSeries(events") && LWBOARD.includes('join(WORLD, "identity", "情绪-历史.jsonl")') && LWBOARD.includes("points: series.points") && LWBOARD.includes("PAD_EMOTION_LABELS") && LWBOARD.includes("labels: PAD_EMOTION_LABELS"))
 good("看板：此刻模块用 PAD 三维图替换短期印象", BOARD.includes('id="pad-chart"') && BOARD.includes('id="pad-range"') && BOARD.includes("padProject") && BOARD.includes("/api/emotion?hours=") && BOARD.includes("renderEmotionSnapshot") && !BOARD.includes('id="now-imps"') && !BOARD.includes("loadNowImps"))
 good("看板：此刻展示背景慢层（文案/状态条刻度/三维虚线）", BOARD.includes('id="now-mood-bg"') && BOARD.includes('id="pad-p-slow"') && BOARD.includes("背景慢层") && BOARD.includes("slowPts") && BOARD.includes("慢层 P/A/D"))
@@ -443,7 +451,7 @@ try {
   const emoFile = join(identity, "情绪.json")
   writeFileSync(emoFile, JSON.stringify({ version: 2, pad: { p: 0.5, a: 0.62, d: 0.1 }, updatedAt: new Date().toISOString(), lastReleaseAt: null, releaseCount: 0 }, null, 2))
   const warn60 = await get("/api/overview")
-  good("概览情绪：A≥0.6 显示释放倾向提示", String(warn60.mood).includes(PAD_WARN_TEXT), JSON.stringify(warn60.mood))
+  good("概览情绪：A≥0.6 显示涌动提醒", String(warn60.mood).includes(PAD_WARN_TEXT), JSON.stringify(warn60.mood))
 
   writeFileSync(emoFile, JSON.stringify({ version: 2, pad: { p: 0.5, a: 0.82, d: 0.1 }, updatedAt: new Date().toISOString(), lastReleaseAt: null, releaseCount: 0 }, null, 2))
   const warn80 = await get("/api/overview")
@@ -467,7 +475,8 @@ try {
   ].join("\n") + "\n")
   const emo = await get("/api/emotion?hours=24")
   const emo1 = await get("/api/emotion?hours=1")
-  good("情绪接口：返回当前状态 + 两层三维轨迹点", emo.ok === true && emo.hasData === true && emo.points?.length > 5 && emo.points.some((x) => x.ev) && emo.points.some((x) => x.kind === "release") && emo.points.every((x) => typeof x.label === "string" && typeof x.sLabel === "string" && typeof x.p === "number" && typeof x.sp === "number") && emo.range?.hours === 24 && emo.fastHalfLifeMinutes === 3.5 && emo.slowHalfLifeMinutes === 120 && Array.isArray(emo.labels) && emo.labels.length === 24 && emo.labels.some((x) => x.label === "满足" && x.p === 0.6 && typeof x.a === "number" && typeof x.d === "number"), JSON.stringify(emo).slice(0, 260))
+  good("情绪接口：读取历史透传 holdUntil 以还原冻结平台", LWBOARD.includes("holdUntil") && LWBOARD.includes("Number.isFinite(holdRaw)") && LWBOARD.includes("PAD_RELEASE_TIMEOUT_MS") && LWBOARD.includes('pr ? "release-hold" : ""'))
+good("情绪接口：返回当前状态 + 两层三维轨迹点", emo.ok === true && emo.hasData === true && emo.points?.length > 5 && emo.points.some((x) => x.ev) && emo.points.some((x) => x.kind === "release") && emo.points.every((x) => typeof x.label === "string" && typeof x.sLabel === "string" && typeof x.p === "number" && typeof x.sp === "number") && emo.range?.hours === 24 && emo.fastHalfLifeMinutes === 3.5 && emo.slowHalfLifeMinutes === 120 && Array.isArray(emo.labels) && emo.labels.length === 24 && emo.labels.some((x) => x.label === "满足" && x.p === 0.6 && typeof x.a === "number" && typeof x.d === "number"), JSON.stringify(emo).slice(0, 260))
   good("情绪接口：时间范围可切换", emo1.range?.hours === 1 && emo1.points.length > 0 && emo1.points[0].t !== emo.points[0].t, JSON.stringify(emo1.range))
   const badHours = await get("/api/emotion?hours=abc")
   const zeroHours = await get("/api/emotion?hours=0")
