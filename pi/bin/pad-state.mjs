@@ -146,6 +146,81 @@ function fmtTime(iso) {
   try { return new Date(ms).toLocaleString("zh-CN", { hour12: false }) } catch { return new Date(ms).toISOString() }
 }
 
+/** 把事件历史（应用/释放后的状态点）展开成时间窗内的衰减轨迹，供看板 3D 折线图使用 */
+export function buildPadSeries(events, { hours = 24, now = Date.now() } = {}) {
+  const span = Math.max(1, Number(hours) || 24) * 3600_000
+  const from = now - span
+  const list = []
+  for (const e of Array.isArray(events) ? events : []) {
+    const t = Date.parse(String(e?.t || ""))
+    if (!Number.isFinite(t) || t > now) continue
+    const pad = {
+      p: round4(clamp(Number(e?.pad?.p) || 0)),
+      a: round4(clamp(Number(e?.pad?.a) || 0)),
+      d: round4(clamp(Number(e?.pad?.d) || 0)),
+    }
+    list.push({ t, pad, kind: typeof e?.kind === "string" ? e.kind : "" })
+  }
+  list.sort((x, y) => x.t - y.t)
+  const dedup = []
+  for (const e of list) {
+    if (dedup.length && dedup[dedup.length - 1].t === e.t) dedup[dedup.length - 1] = e
+    else dedup.push(e)
+  }
+  const decayed = (pad, ms) => {
+    const f = Math.pow(0.5, Math.max(0, ms) / PAD_HALF_LIFE_MS)
+    return { p: round4(pad.p * f), a: round4(pad.a * f), d: round4(pad.d * f) }
+  }
+  const points = []
+  const push = (t, pad, kind = "", ev = false) => {
+    points.push({
+      t: new Date(t).toISOString(), p: pad.p, a: pad.a, d: pad.d,
+      label: padEmotion(pad).label, ...(kind ? { kind } : {}), ...(ev ? { ev: true } : {}),
+    })
+  }
+  let idx = 0
+  let startPad = { p: 0, a: 0, d: 0 }
+  let startKind = ""
+  let startEv = false
+  while (idx < dedup.length && dedup[idx].t <= from) {
+    const e = dedup[idx]
+    startPad = decayed(e.pad, from - e.t)
+    startKind = e.t === from ? e.kind : ""
+    startEv = e.t === from
+    idx++
+  }
+  push(from, startPad, startKind, startEv)
+  let prevT = from
+  let prevPad = startPad
+  // 按半衰期自适应细分：约每 7.5 分钟一点；超过 3 小时衰减已很接近 0，后面只补端点
+  const advance = (t1) => {
+    const gap = t1 - prevT
+    if (gap <= 0) return
+    const detailed = Math.min(gap, PAD_HALF_LIFE_MS * 6)
+    const steps = Math.max(1, Math.min(48, Math.ceil(detailed / (PAD_HALF_LIFE_MS / 4))))
+    for (let s = 1; s <= steps; s++) {
+      const dt = (detailed * s) / steps
+      if (dt >= gap) break
+      push(prevT + dt, decayed(prevPad, dt))
+    }
+    prevPad = decayed(prevPad, gap)
+    prevT = t1
+  }
+  for (; idx < dedup.length; idx++) {
+    const e = dedup[idx]
+    advance(e.t)
+    push(e.t, prevPad)
+    push(e.t, e.pad, e.kind, true)
+    prevT = e.t
+    prevPad = e.pad
+  }
+  if (now > prevT) {
+    advance(now)
+    push(now, prevPad)
+  }
+  return { from, to: now, points }
+}
+
 /** 展示文档 心情.md（只读展示，不参与注入） */
 export function renderPadDoc(state, now = Date.now()) {
   const raw = normalizePadState(state, now)

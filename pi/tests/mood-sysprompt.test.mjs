@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parsePadOnlyReply, parsePadTag, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
-import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padWarning, PAD_CRITICAL_TEXT, PAD_WARN_TEXT, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
+import { applyPadDelta, buildPadSeries, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padWarning, PAD_CRITICAL_TEXT, PAD_WARN_TEXT, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const EXT = readFileSync(join(HERE, "..", "ext", "life-world.ts"), "utf8")
@@ -100,6 +100,57 @@ good("PAD：展示文档可生成且保留最近更新时间", (() => {
   const t2 = (doc2.match(/最近更新：.*/) || [""])[0]
   return doc1.includes("当前情绪") && doc1.includes("PAD") && t1 === t2 && t1 !== "最近更新：无"
 })())
+good("PAD 轨迹：按半衰期衰减、事件跳变、释放标记与时间窗", (() => {
+  const now = 10_000_000
+  const h = 3600_000
+  const ev = [
+    { t: new Date(now - 2 * h).toISOString(), pad: { p: 0.2, a: 0.1, d: 0 } },
+    { t: new Date(now - h).toISOString(), pad: { p: 0.8, a: 0.6, d: 0.2 } },
+    { t: new Date(now - 30 * 60_000).toISOString(), pad: { p: 0.4, a: 0.3, d: 0.1 }, kind: "release" },
+  ]
+  const s = buildPadSeries(ev, { hours: 24, now })
+  const evPts = s.points.filter((x) => x.ev)
+  const rel = s.points.find((x) => x.kind === "release")
+  const first = s.points[0]
+  const last = s.points[s.points.length - 1]
+  return s.from === now - 24 * h && s.to === now && evPts.length === 3 && !!rel && rel.label && first.p === 0 && Math.abs(last.p - 0.2) < 0.01 && last.t === new Date(now).toISOString()
+})())
+good("PAD 轨迹：时间窗过滤旧事件并从窗口前状态衰减起步", (() => {
+  const now = 10_000_000
+  const h = 3600_000
+  const s = buildPadSeries([{ t: new Date(now - 2 * h).toISOString(), pad: { p: 0.8, a: 0, d: 0 } }], { hours: 1, now })
+  const first = s.points[0]
+  const last = s.points[s.points.length - 1]
+  // 2h 前 0.8，衰减到 1h 前是 0.2，再过 1h 是 0.05
+  return Math.abs(first.p - 0.2) < 0.01 && Math.abs(last.p - 0.05) < 0.01 && !s.points.some((x) => x.ev)
+})())
+good("PAD 轨迹：空事件/未来事件/时间戳去重/边界事件", (() => {
+  const now = 10_000_000, h = 3600_000
+  const empty = buildPadSeries([], { hours: 6, now })
+  const future = buildPadSeries([{ t: new Date(now + h).toISOString(), pad: { p: 0.9, a: 0.9, d: 0.9 } }], { hours: 6, now })
+  const s = buildPadSeries([
+    { t: new Date(now - h).toISOString(), pad: { p: 0.4, a: 0.2, d: 0.1 } },
+    { t: new Date(now - h).toISOString(), pad: { p: 0.5, a: 0.3, d: 0.2 } },
+    { t: new Date(now).toISOString(), pad: { p: 0.3, a: 0.1, d: 0.05 } },
+  ], { hours: 1, now })
+  const atFrom = s.points.find((x) => x.ev && x.t === new Date(now - h).toISOString())
+  const atNow = s.points.filter((x) => x.ev && x.t === new Date(now).toISOString())
+  return empty.points.every((x) => x.p === 0 && x.a === 0 && x.d === 0) && empty.points.length >= 2 &&
+    future.points.every((x) => x.p === 0) && future.points.length >= 2 &&
+    atFrom && atFrom.p === 0.5 && atNow.length === 1 && atNow[0].p === 0.3
+})())
+good("PAD 轨迹：长间隔按半衰期细分，30 分钟约到一半", (() => {
+  const now = 10_000_000, h = 3600_000
+  const s = buildPadSeries([{ t: new Date(now - 5 * h).toISOString(), pad: { p: 0.8, a: 0, d: 0 } }], { hours: 6, now })
+  const target = now - 5 * h + 30 * 60_000
+  const hit = s.points.find((x) => Math.abs(Date.parse(x.t) - target) <= 1)
+  return !!hit && Math.abs(hit.p - 0.4) < 0.01 && s.points.filter((x) => !x.ev).length >= 20
+})())
+good("PAD 轨迹：hours 小于 1 时与接口一致按 1 小时", (() => {
+  const now = 10_000_000
+  const s = buildPadSeries([], { hours: 0.5, now })
+  return s.to - s.from === 3600_000
+})())
 
 // —— 扩展源码断言 ——
 good("情绪：mood 工具变成 status/release", /name:\s*"mood"/.test(EXT) && /enum:\s*\["status",\s*"release"\]/.test(EXT) && EXT.includes("moodTool(params)"))
@@ -136,7 +187,11 @@ good("情绪：归档与时间线按通道剥离 reply/pad", EXT.includes('if (r
 good("情绪：QQ 桥接只对 QQ 私聊剥离 reply，空结构化回复兜底", QQBRIDGE.includes("this.channel === \"qq\" ? visibleReply(rawText) : rawText") && QQBRIDGE.includes("emptyStructured") && QQBRIDGE.includes("collected.push(\"……\")"))
 good("情绪：释放带冷却校验", EXT.includes("padReleaseCooldownRemaining(loaded.state, now)") && EXT.includes("刚释放过，还在冷却中"))
 good("情绪：每日回顾提示改成 PAD 语义", !EXT.includes("心情用 mood 工具维护（到期自动失效") && EXT.includes("情绪由 PAD 状态后台维护"))
-good("情绪：lwboard 用 PAD 状态生成概览情绪", LWBOARD.includes('join(WORLD, "identity", "情绪.json")') && LWBOARD.includes("padWarning(st)") && LWBOARD.includes("emotionLabelText"))
+good("情绪：lwboard 用 PAD 状态生成概览情绪", LWBOARD.includes('join(WORLD, "identity", "情绪.json")') && LWBOARD.includes("padWarning(st, now)") && LWBOARD.includes("emotionLabelText"))
+good("情绪：PAD 历史落盘与释放标记", EXT.includes('const EMOTION_HISTORY_FILE = join(IDENTITY_DIR, "情绪-历史.jsonl")') && EXT.includes("appendEmotionHistory(state, kind)") && EXT.includes('persistEmotionState(next, "release")'))
+good("情绪：lwboard 暴露 /api/emotion 轨迹接口", LWBOARD.includes('url.pathname === "/api/emotion"') && LWBOARD.includes("buildPadSeries(events") && LWBOARD.includes('join(WORLD, "identity", "情绪-历史.jsonl")') && LWBOARD.includes("points: series.points"))
+good("看板：此刻模块用 PAD 三维图替换短期印象", BOARD.includes('id="pad-chart"') && BOARD.includes('id="pad-range"') && BOARD.includes("padProject") && BOARD.includes("/api/emotion?hours=") && BOARD.includes("renderEmotionSnapshot") && !BOARD.includes('id="now-imps"') && !BOARD.includes("loadNowImps"))
+good("看板：三维图有请求乱序/悬停刷新保护与不可见暂停", BOARD.includes("padReqSeq") && BOARD.includes("if (seq !== padReqSeq || reqHours !== PAD_VIEW.hours) return") && BOARD.includes("setPadHover(null)") && BOARD.includes("h.pt === padHover.pt") && BOARD.includes("IntersectionObserver"))
 
 // —— 系统提示词源码断言 ——
 good("系统提示词：常量与注入标签", EXT.includes('const SYSTEM_PROMPT_FILE = join(IDENTITY_DIR, "系统提示词.md")') && EXT.includes('const SYSTEM_PROMPT_MARK = "## 系统提示词"'))
@@ -149,7 +204,7 @@ good("系统提示词：before_agent_start 注入 systemPrompt", (() => {
 good("系统提示词：lwboard 读写接口", LWBOARD.includes('url.pathname === "/api/system-prompt"') && LWBOARD.includes("SYSTEM_PROMPT_MAX_CHARS") && LWBOARD.includes("writeAtomic(SYSTEM_PROMPT_FILE"))
 good("看板：记忆页有系统提示词编辑器与独立日记行", ["sysprompt-text", "sysprompt-save", "sysprompt-count", "sysprompt-hint", "diary-panel"].every((id) => BOARD.includes(`id="${id}"`) || BOARD.includes(`class="${id}"`)) && BOARD.includes('class="sysprompt-panel"') && BOARD.includes("loadSystemPrompt()"))
 good("看板：系统提示词未加载成功时禁止保存", BOARD.includes("sysPromptLoaded") && BOARD.includes('id="sysprompt-save" disabled'))
-good("看板：概览心情空值降级为平静", BOARD.includes('$("now-mood").textContent = d.mood || "平静"'))
+good("看板：概览情绪读结构化快照，缺失时降级为文字心情", BOARD.includes('if (d.emotion && d.emotion.state) renderEmotionSnapshot(d.emotion)') && BOARD.includes('$("now-mood").textContent = d.mood || "平静"') && BOARD.includes("pad-p-fill") && BOARD.includes("pad-a-fill") && BOARD.includes("pad-d-fill"))
 
 // —— 运行时：lwboard 的 /api/system-prompt 与概览情绪 ——
 const root = mkdtempSync(join(tmpdir(), "lw-emotion-"))
@@ -187,6 +242,35 @@ try {
   writeFileSync(emoFile, JSON.stringify({ version: 2, pad: { p: 0.7, a: 0.92, d: 0.2 }, updatedAt: new Date(now).toISOString(), lastReleaseAt: null, releaseCount: 0 }, null, 2))
   const crit = await get("/api/overview")
   good("概览情绪：90% 显示临界提示", String(crit.mood).includes(PAD_CRITICAL_TEXT), JSON.stringify(crit.mood))
+  good("概览情绪：结构化快照含三轴/阈值/提示", crit.emotion?.state?.label === "兴奋" && crit.emotion.state.percent >= 90 && crit.emotion.state.warning === PAD_CRITICAL_TEXT && typeof crit.emotion.state.pad?.p === "number", JSON.stringify(crit.emotion).slice(0, 260))
+
+  const historyFile = join(identity, "情绪-历史.jsonl")
+  writeFileSync(historyFile, [
+    JSON.stringify({ t: new Date(now - 2 * 3600_000).toISOString(), pad: { p: 0.3, a: 0.1, d: 0 } }),
+    JSON.stringify({ t: new Date(now - 3600_000).toISOString(), pad: { p: 0.7, a: 0.6, d: 0.2 } }),
+    JSON.stringify({ t: new Date(now - 30 * 60_000).toISOString(), pad: { p: 0.3, a: 0.2, d: 0.1 }, kind: "release" }),
+  ].join("\n") + "\n")
+  const emo = await get("/api/emotion?hours=24")
+  const emo1 = await get("/api/emotion?hours=1")
+  good("情绪接口：返回当前状态 + 三维轨迹点", emo.ok === true && emo.hasData === true && emo.points?.length > 5 && emo.points.some((x) => x.ev) && emo.points.some((x) => x.kind === "release") && emo.points.every((x) => typeof x.label === "string") && emo.range?.hours === 24, JSON.stringify(emo).slice(0, 260))
+  good("情绪接口：时间范围可切换", emo1.range?.hours === 1 && emo1.points.length > 0 && emo1.points[0].t !== emo.points[0].t, JSON.stringify(emo1.range))
+  const badHours = await get("/api/emotion?hours=abc")
+  const zeroHours = await get("/api/emotion?hours=0")
+  const fracHours = await get("/api/emotion?hours=0.5")
+  const bigHours = await get("/api/emotion?hours=999")
+  good("情绪接口：hours 非法/边界值规范化", badHours.range?.hours === 24 && zeroHours.range?.hours === 24 && fracHours.range?.hours === 1 && bigHours.range?.hours === 168 && (Date.parse(fracHours.range.to) - Date.parse(fracHours.range.from)) === 3600_000, JSON.stringify([badHours.range, fracHours.range, bigHours.range]))
+  // 只有 情绪.json 无历史（升级路径）：合成单点并标记 hasData
+  try { rmSync(historyFile) } catch { /* ignore */ }
+  const legacy = await get("/api/emotion?hours=24")
+  good("情绪接口：只有当前状态无历史时兜底合成轨迹", legacy.ok === true && legacy.hasData === true && legacy.points.some((x) => x.ev) && legacy.points.length >= 2, JSON.stringify({ has: legacy.hasData, n: legacy.points?.length }))
+  // 历史只有窗口外旧事件：该窗口显示无数据
+  writeFileSync(historyFile, JSON.stringify({ t: new Date(Date.now() - 2 * 86_400_000).toISOString(), pad: { p: 0.6, a: 0.4, d: 0.2 } }) + "\n")
+  try { rmSync(emoFile) } catch { /* ignore */ }
+  const outside = await get("/api/emotion?hours=1")
+  good("情绪接口：窗口内无事件/非零值时不冒充有数据", outside.ok === true && outside.hasData === false && outside.points.length > 0, JSON.stringify({ has: outside.hasData, n: outside.points?.length }))
+  try { rmSync(historyFile) } catch { /* ignore */ }
+  const noData = await get("/api/emotion?hours=6")
+  good("情绪接口：无状态无历史时降级为无数据", noData.ok === true && noData.hasData === false && noData.points.length > 0 && noData.points.every((x) => x.p === 0 && x.a === 0 && x.d === 0), JSON.stringify({ has: noData.hasData }))
 
   const empty = await get("/api/system-prompt")
   good("系统提示词：空文件读取", empty.ok === true && empty.text === "" && empty.maxChars === 4000, JSON.stringify(empty))

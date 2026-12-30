@@ -17,7 +17,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { backupWorld, backupLog, backupSize } from "./world-backup.mjs"
 import { usageStats } from "./usage-stats.mjs"
 import { appendCommand, waitAck } from "./control-queue.mjs"
-import { decayPadState, emotionLabelText, normalizePadState, padEmotion, padWarning } from "./pad-state.mjs"
+import { buildPadSeries, decayPadState, emotionLabelText, normalizePadState, padEmotion, padTriggerIntensity, padWarning, PAD_HALF_LIFE_MS } from "./pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = process.env.LIFE_WORLD_ROOT || join(homedir(), ".local/share/life-world")
@@ -28,6 +28,7 @@ const FORMS_FILE = join(WORLD, "identity", "化形表.md")
 const SYSTEM_PROMPT_FILE = join(WORLD, "identity", "系统提示词.md")
 const SYSTEM_PROMPT_MAX_CHARS = 4000
 const EMOTION_STATE_FILE = join(WORLD, "identity", "情绪.json")
+const EMOTION_HISTORY_FILE = join(WORLD, "identity", "情绪-历史.jsonl")
 const STATUS_DIR = join(ROOT, "status")
 const BG_DIR = join(ROOT, "bg")
 const MEM_INDEX_FILE = join(ROOT, "memory-index.db")
@@ -130,12 +131,68 @@ function readLocalLockStrict() {
 }
 
 /** 概览「此刻」的当前情绪：读 PAD 状态 identity/情绪.json，经同一套算法转成情绪标签 + 强度 */
-function moodOverviewText() {
+function emotionSnapshot(now = Date.now()) {
   const raw = readJson(EMOTION_STATE_FILE, null)
-  const st = decayPadState(normalizePadState(raw), Date.now())
-  const base = emotionLabelText(padEmotion(st.pad))
-  const warn = padWarning(st)
-  return warn ? `${base} · ${warn}` : base
+  const rawState = normalizePadState(raw, now)
+  const st = decayPadState(rawState, now)
+  const e = padEmotion(st.pad)
+  const warn = padWarning(st, now)
+  const base = emotionLabelText(e)
+  return {
+    mood: warn ? `${base} · ${warn}` : base,
+    state: {
+      label: e.label, level: e.level, percent: e.percent,
+      intensity: Number(Number(e.intensity || 0).toFixed(4)),
+      triggerPercent: Math.round(padTriggerIntensity(st.pad) * 100),
+      warning: warn,
+      pad: { p: st.pad.p, a: st.pad.a, d: st.pad.d },
+      updatedAt: raw ? rawState.updatedAt : null,
+      lastReleaseAt: rawState.lastReleaseAt,
+      releaseCount: rawState.releaseCount,
+    },
+  }
+}
+function clampAxis(v) {
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.max(-1, Math.min(1, n)) : 0
+}
+let emotionHistoryCache = { key: "", events: [] }
+function readEmotionHistory() {
+  const out = []
+  try {
+    const st = statSync(EMOTION_HISTORY_FILE)
+    const key = `${st.mtimeMs}:${st.size}`
+    if (emotionHistoryCache.key === key) return emotionHistoryCache.events.slice()
+    for (const line of readFileSync(EMOTION_HISTORY_FILE, "utf8").split("\n")) {
+      if (!line.trim()) continue
+      try {
+        const e = JSON.parse(line)
+        const t = Date.parse(String(e?.t || ""))
+        if (!Number.isFinite(t)) continue
+        out.push({
+          t: new Date(t).toISOString(),
+          pad: { p: clampAxis(e?.pad?.p), a: clampAxis(e?.pad?.a), d: clampAxis(e?.pad?.d) },
+          kind: typeof e?.kind === "string" ? e.kind : "",
+        })
+      } catch { /* ignore bad line */ }
+    }
+    emotionHistoryCache = { key, events: out }
+  } catch { /* no history yet */ }
+  return out
+}
+function emotionHistoryForSeries(now) {
+  const events = readEmotionHistory()
+  if (!events.length) {
+    // 升级前只有 情绪.json 没有历史：拿当前状态补一个点
+    const raw = readJson(EMOTION_STATE_FILE, null)
+    if (raw) {
+      const rawState = normalizePadState(raw, now)
+      if (rawState.pad.p || rawState.pad.a || rawState.pad.d) {
+        events.push({ t: rawState.updatedAt, pad: rawState.pad, kind: "" })
+      }
+    }
+  }
+  return events
 }
 
 /** 生效会话名单（与扩展同一套语义：非数组按默认 qq/home，数组 trim 掉空白） */
@@ -810,6 +867,7 @@ const server = http.createServer(async (req, res) => {
           data: { usage: usageStats(7), backup: { size: backupSize(), last: backupLog(3) } },
         }
       }
+      const emotion = emotionSnapshot()
       return json(res, 200, {
         sessions: sessions(),
         subagents: subagents(),
@@ -817,7 +875,8 @@ const server = http.createServer(async (req, res) => {
         subagent: c.subagent || {},
         advisor: c.advisor || {},
         modelMode: readJson(join(ROOT, "model-mode.json"), null),
-        mood: moodOverviewText(),
+        mood: emotion.mood,
+        emotion,
         care: { ...DEFAULT_CARE, ...(c.care || {}) },
         features: FEATURES,
         heartbeatMaxMinutes: (() => {
@@ -845,6 +904,27 @@ const server = http.createServer(async (req, res) => {
         bridge: { enabled: !!(c.bridge && c.bridge.enabled), group: { enabled: !!(c.bridge && c.bridge.group && c.bridge.group.enabled) } },
         pid: process.pid,
         now: new Date().toISOString(),
+      })
+    }
+    if (req.method === "GET" && url.pathname === "/api/emotion") {
+      const now = Date.now()
+      const h = Number(url.searchParams.get("hours"))
+      const hours = Number.isFinite(h) && h > 0 ? Math.min(168, Math.max(1, h)) : 24
+      const events = emotionHistoryForSeries(now)
+      const series = buildPadSeries(events, { hours, now })
+      const snap = emotionSnapshot(now)
+      const hasData = events.some((e) => {
+        const t = Date.parse(String(e.t || ""))
+        return Number.isFinite(t) && t >= series.from && t <= now && !!(e.pad.p || e.pad.a || e.pad.d)
+      })
+      return json(res, 200, {
+        ok: true,
+        now: new Date(now).toISOString(),
+        range: { hours, from: new Date(series.from).toISOString(), to: new Date(series.to).toISOString() },
+        halfLifeMinutes: Math.round(PAD_HALF_LIFE_MS / 60_000),
+        hasData,
+        ...snap,
+        points: series.points,
       })
     }
     if (req.method === "GET" && url.pathname === "/api/health") {

@@ -49,6 +49,7 @@ const PROFILE_FILE = join(IDENTITY_DIR, "用户画像.md")
 /** 情绪：PAD 状态在 identity/情绪.json；心情.md 只是自动生成的展示文档 */
 const MOOD_FILE = join(IDENTITY_DIR, "心情.md")
 const EMOTION_STATE_FILE = join(IDENTITY_DIR, "情绪.json")
+const EMOTION_HISTORY_FILE = join(IDENTITY_DIR, "情绪-历史.jsonl")
 const STRUCTURED_MARK = "<!-- life-world:structured-chat -->"
 const PAD_ONLY_MARK = "<!-- life-world:pad-report -->"
 /** 系统提示词：看板「记忆 → 系统提示词」编辑；随 system prompt 注入，标签「系统提示词」 */
@@ -821,10 +822,32 @@ function readEmotionStateStrict(now = Date.now()): { ok: boolean; state?: any; m
     return { ok: true, state: normalizePadState(raw, now) }
   } catch { return { ok: false, msg: "情绪状态文件解析失败，没改（identity/情绪.json）。" } }
 }
-function persistEmotionState(state: any): void {
+function appendEmotionHistory(state: any, kind = ""): void {
+  try {
+    mkdirSync(IDENTITY_DIR, { recursive: true, mode: 0o700 })
+    const entry = { t: state.updatedAt, pad: state.pad, ...(kind ? { kind } : {}) }
+    appendFileSync(EMOTION_HISTORY_FILE, JSON.stringify(entry) + "\n", { mode: 0o600 })
+    // 定期裁剪：文件超过 256KB 时只保留最近 14 天 / 最后 2000 条
+    if (statSync(EMOTION_HISTORY_FILE).size > 256 * 1024) {
+      const cutoff = Date.now() - 14 * 86_400_000
+      const keep: string[] = []
+      for (const line of readFileSync(EMOTION_HISTORY_FILE, "utf8").split("\n")) {
+        if (!line.trim()) continue
+        try {
+          const e = JSON.parse(line)
+          const t = Date.parse(String(e?.t || ""))
+          if (Number.isFinite(t) && t >= cutoff) keep.push(line)
+        } catch { /* ignore */ }
+      }
+      atomicWrite(EMOTION_HISTORY_FILE, keep.slice(-2000).join("\n") + (keep.length ? "\n" : ""))
+    }
+  } catch (e) { log(`emotion history append failed · ${String(e)}`) }
+}
+function persistEmotionState(state: any, kind = ""): void {
   mkdirSync(IDENTITY_DIR, { recursive: true, mode: 0o700 })
   atomicWrite(EMOTION_STATE_FILE, JSON.stringify(state, null, 2))
   atomicWrite(MOOD_FILE, renderPadDoc(state))
+  appendEmotionHistory(state, kind)
 }
 function moodLine(): string {
   const st = readEmotionState()
@@ -905,7 +928,7 @@ function moodTool(params: any): string {
       if (cooling > 0) return `刚释放过，还在冷却中（约 ${Math.ceil(cooling / 1000)} 秒后再试）。`
       const before = padEmotion(decayPadState(loaded.state, now).pad)
       const next = releasePadState(loaded.state, now)
-      persistEmotionState(next)
+      persistEmotionState(next, "release")
       return `情绪已释放（释放前：${emotionLabelText(before)}）。当前情绪：${emotionLabelText(padEmotion(next.pad))}。`
     })
     return result || "情绪状态写入超时（锁被占用），没改成，稍后再试。"
