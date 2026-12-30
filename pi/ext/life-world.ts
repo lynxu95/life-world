@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 import { createRequire } from "node:module"
 import { parsePadOnlyReply, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
-import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padReleaseCooldownRemaining, padTriggerIntensity, padWarning, releasePadState, renderPadDoc, PAD_CATHARSIS, PAD_CRITICAL } from "../bin/pad-state.mjs"
+import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, notePadReleaseRound, padEmotion, padReleaseCooldownRemaining, padTriggerIntensity, padWarning, pendingReleaseLabel, renderPadDoc, startPadRelease, PAD_CATHARSIS, PAD_CATHARSIS_TEXT, PAD_CRITICAL, PAD_CRITICAL_TEXT, PAD_RELEASE_ROUNDS, PAD_RELEASE_TIMEOUT_MS } from "../bin/pad-state.mjs"
 
 /**
  * life-world · pi 版
@@ -825,7 +825,12 @@ function readEmotionStateStrict(now = Date.now()): { ok: boolean; state?: any; m
 function appendEmotionHistory(state: any, kind = ""): void {
   try {
     mkdirSync(IDENTITY_DIR, { recursive: true, mode: 0o700 })
-    const entry = { t: state.updatedAt, fast: state.fast, slow: state.slow, ...(kind ? { kind } : {}) }
+    const entry: any = { t: state.updatedAt, fast: state.fast, slow: state.slow, ...(kind ? { kind } : {}) }
+    if (state.pendingRelease) {
+      const lastAt = Date.parse(state.pendingRelease.lastAt || state.pendingRelease.calledAt)
+      if (Number.isFinite(lastAt)) entry.holdUntil = new Date(lastAt + PAD_RELEASE_TIMEOUT_MS).toISOString()
+      if (!entry.kind) entry.kind = "release-hold"
+    }
     appendFileSync(EMOTION_HISTORY_FILE, JSON.stringify(entry) + "\n", { mode: 0o600 })
     // 定期裁剪：文件超过 256KB 时只保留最近 14 天 / 最后 2000 条
     if (statSync(EMOTION_HISTORY_FILE).size > 256 * 1024) {
@@ -851,7 +856,8 @@ function persistEmotionState(state: any, kind = ""): void {
 }
 function moodLine(): string {
   const st = readEmotionState()
-  return emotionLabelText(padEmotion(st.fast))
+  const pl = pendingReleaseLabel(st.pendingRelease)
+  return pl || emotionLabelText(padEmotion(st.fast))
 }
 function backgroundMoodLine(): string {
   const st = readEmotionState()
@@ -859,7 +865,12 @@ function backgroundMoodLine(): string {
   return e.intensity >= 0.15 ? emotionLabelText(e) : ""
 }
 function emotionWarningLine(now = Date.now()): string {
-  return padWarning(readEmotionState(now), now)
+  const st = readEmotionState(now)
+  const warn = padWarning(st, now)
+  if (!warn || st.pendingRelease) return warn
+  if (warn === PAD_CRITICAL_TEXT) return `${warn}（情感爆发已解禁：可调用 mood({ action: "release" })，也可不调用，由你决定）`
+  if (warn === PAD_CATHARSIS_TEXT) return `${warn}（情感宣泄已解禁：可调用 mood({ action: "release" })，也可不调用，由你决定）`
+  return warn
 }
 function syncEmotionDoc(): void {
   try {
@@ -872,13 +883,44 @@ function syncEmotionDoc(): void {
     })
   } catch { /* ignore */ }
 }
-function applyReportedPad(delta: any): void {
-  if (!delta) return
+let turnAfterglow = false
+function releaseScope(): string { return `${CHANNEL}:${ROLE}` }
+function settlePendingRelease(now = Date.now()): boolean {
+  try {
+    let changed = false
+    const done = withWorldLock(() => {
+      const loaded = readEmotionStateStrict()
+      if (!loaded.ok || !loaded.state || !loaded.state.pendingRelease) return false
+      const pr = loaded.state.pendingRelease
+      const lastAt = Date.parse(pr.lastAt || pr.calledAt)
+      if (!Number.isFinite(lastAt) || now - lastAt < PAD_RELEASE_TIMEOUT_MS) return false
+      const next = decayPadState(loaded.state, now)
+      if (next.pendingRelease) return false
+      persistEmotionState(next, "release-failed")
+      log(`release failed · timeout · ${pr.tier || ""}`)
+      changed = true
+      return true
+    })
+    return done === true || changed
+  } catch (e) { log(`release settle failed · ${String(e)}`); return false }
+}
+function handlePadTurn(delta: any, afterglow = false): void {
   try {
     const done = withWorldLock(() => {
       const loaded = readEmotionStateStrict()
       if (!loaded.ok || !loaded.state) return false
-      persistEmotionState(applyPadDelta(loaded.state, delta))
+      const now = Date.now()
+      const raw = loaded.state
+      if (raw.pendingRelease) {
+        // 冻结期间：忽略新偏移；余波回复不算轮次；正常最终回复推进轮次
+        if (afterglow) return true
+        const res = notePadReleaseRound(raw, now, releaseScope())
+        if (res.failed) { persistEmotionState(res.state, "release-failed"); log(`release failed · timeout · ${res.tier || ""}`); return true }
+        if (res.completed) { persistEmotionState(res.state, "release"); log(`release completed · ${res.tier} · ${res.rounds} rounds`); return true }
+        if (res.pending && !res.skipped) { persistEmotionState(res.state, "release-hold"); log(`release progress · ${res.tier} · ${res.rounds}/${PAD_RELEASE_ROUNDS}`) }
+        return true
+      }
+      if (delta) persistEmotionState(applyPadDelta(raw, delta, now))
       return true
     })
     if (done !== true) log("pad update skipped · world lock timeout or state unreadable")
@@ -930,31 +972,51 @@ function padOnlyPromptBlock(): string {
 function moodTool(params: any): string {
   const action = String(params?.action || "status").trim().toLowerCase()
   if (action === "status" || action === "") {
+    settlePendingRelease()
     const st = readEmotionState()
-    const e = padEmotion(st.fast)
     const bg = padEmotion(st.slow)
-    const warn = padWarning(st)
     const bgLine = bg.intensity >= 0.15 ? `\n背景心情：${emotionLabelText(bg)}。` : ""
-    return `当前情绪：${emotionLabelText(e)}。${bgLine}${warn ? `\n${warn}` : ""}\n到释放点可用 mood({ action: "release" })：只看唤醒 A——0.6 提醒释放倾向，0.8「情感宣泄」要求尽快释放（快层 P 回退 60%、A 回退 90%、D 回退 40%），0.9「情感爆发」要求立刻释放（快层 P 回退 60%，A、D 直接降到 -0.3）；背景慢层随后靠张力慢慢对齐。`
+    const pl = pendingReleaseLabel(st.pendingRelease)
+    if (pl) {
+      const pr = st.pendingRelease
+      const effect = pr.tier === "burst" ? "P×0.4、A 与 D 直接降到 -0.3" : "P×0.4 / A×0.6 / D×0.4"
+      return `当前情绪：${pl}（进行中，已完成 ${pr.rounds}/${PAD_RELEASE_ROUNDS} 轮）${bgLine}\n从调用那条回复算起连续 ${PAD_RELEASE_ROUNDS} 轮后按额度回落（${effect}）；10 分钟没有新回复会判定失败并恢复原值自然回落。`
+    }
+    const e = padEmotion(st.fast)
+    const warn = padWarning(st)
+    const unlock = warn === PAD_CRITICAL_TEXT
+      ? `\n情感爆发已解禁：可调用 mood({ action: "release" }) 触发（也可不调用，由你决定）。`
+      : warn === PAD_CATHARSIS_TEXT
+        ? `\n情感宣泄已解禁：可调用 mood({ action: "release" }) 触发（也可不调用，由你决定）。`
+        : ""
+    return `当前情绪：${emotionLabelText(e)}。${bgLine}${warn ? `\n${warn}` : ""}${unlock}`
   }
   if (action === "release") {
+    settlePendingRelease()
     const result = withWorldLock(() => {
       const loaded = readEmotionStateStrict()
       if (!loaded.ok || !loaded.state) return loaded.msg || "情绪状态读不出来，没改。"
       const now = Date.now()
-      const cooling = padReleaseCooldownRemaining(loaded.state, now)
-      if (cooling > 0) return `刚释放过，还在冷却中（约 ${Math.ceil(cooling / 1000)} 秒后再试）。`
       const decayed = decayPadState(loaded.state, now)
-      const aNow = padTriggerIntensity(decayed.fast)
-      const releaseKind = aNow >= PAD_CRITICAL ? "情感爆发" : aNow >= PAD_CATHARSIS ? "情感宣泄" : "主动释放"
-      const before = padEmotion(decayed.fast)
-      const next = releasePadState(loaded.state, now)
-      persistEmotionState(next, "release")
-      return `情绪已释放（${releaseKind}；释放前：${emotionLabelText(before)}）。当前情绪：${emotionLabelText(padEmotion(next.fast))}；背景心情保留：${emotionLabelText(padEmotion(next.slow))}。`
+      if (decayed.pendingRelease) {
+        const pl = pendingReleaseLabel(decayed.pendingRelease)
+        return `正在${pl}中：已完成 ${decayed.pendingRelease.rounds}/${PAD_RELEASE_ROUNDS} 轮，继续当前释放；10 分钟没有新回复会判定失败并恢复原值自然回落。`
+      }
+      const res = startPadRelease(decayed, now, releaseScope())
+      if (!res.ok) {
+        if (res.reason === "below") return "还没到宣泄点：唤醒 A 需达到 0.8 才解禁，释放被拒绝；继续等情绪积累。"
+        if (res.reason === "cooldown") return `刚释放过，还在冷却中（约 ${Math.ceil((res.cooling || 0) / 1000)} 秒后再试）。`
+        if (res.reason === "pending") return `正在${pendingReleaseLabel(res.pending)}中，先完成当前释放。`
+        return "现在不能释放。"
+      }
+      persistEmotionState(res.state, "release-hold")
+      const name = res.tier === "burst" ? "情感爆发" : "情感宣泄"
+      const effect = res.tier === "burst" ? "P×0.4、A 与 D 直接降到 -0.3" : "P×0.4 / A×0.6 / D×0.4"
+      return `已开始${name}：从这条回复算起连续 ${PAD_RELEASE_ROUNDS} 轮内快层冻结在调用时的极限值，心情显示「${res.tier === "burst" ? "情绪爆发中" : "情绪宣泄中"}」；满 ${PAD_RELEASE_ROUNDS} 轮后按额度回落（${effect}）；10 分钟没有新回复则判定失败，恢复原值自然回落。`
     })
     return result || "情绪状态写入超时（锁被占用），没改成，稍后再试。"
   }
-  return "action 只能是 status（查看当前情绪与背景心情）或 release（触发情绪释放：只看唤醒 A；A<0.9 按宣泄额度——快层 P 回退 60%、A 回退 90%、D 回退 40%；A≥0.9 为情感爆发——P 回退 60%，A、D 直接降到 -0.3）。"
+  return "action 只能是 status（查看当前情绪与背景心情）或 release（开始情绪释放：只看唤醒 A，A≥0.8 才解禁；A≥0.9 为情感爆发，否则为情感宣泄；调用后冻结 3 轮，满 3 轮按额度回落，10 分钟无新回复判失败并自然回落）。"
 }
 
 function currentModelLine(): string {
@@ -5633,6 +5695,7 @@ export default function (pi: ExtensionAPI) {
     wakeQueuedThisTurn = false
     markIdleBeforeTurn()
     setAgentBusy(true)
+    settlePendingRelease()
     // 脚本级兜底：当前模型探活失败就自动切另一个（不依赖模型自己判断）
     await ensureModelAlive(ctx)
     // 新会话（含 idle refresh）套用本会话保存的思考档位；同一会话不重复覆盖用户手动改动
@@ -5931,6 +5994,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("message_end", async (event: any, ctx: any) => {
     const message = event?.message ?? event
+    if (message?.role === "user") turnAfterglow = isAfterglow(messageText(message))
     const cloudActive = cloudActiveFor(ctx)
     let replacement: any = null
     if (message?.role === "assistant") {
@@ -5939,17 +6003,16 @@ export default function (pi: ExtensionAPI) {
       if (structuredChatEnabled()) {
         if (final && !cloudActive) {
           const pad = parseStructuredReply(messageText(message)).pad
-          if (pad) applyReportedPad(pad)
+          handlePadTurn(pad, turnAfterglow)
         }
       } else if (padOnlyEnabled()) {
         // 任何助手轮（含 toolUse 中间轮）都剥掉尾部 <pad>，避免标签进 TUI/会话/上下文；
-        // 但只有正常收尾的最终轮且非云端才计入 PAD 状态
+        // 只有正常收尾的最终轮且非云端才计入 PAD 状态/释放轮次
         const stripped = stripMessageTailPad(message)
-        if (stripped.pad) {
-          if (final && !cloudActive) applyReportedPad(stripped.pad)
-          if (stop !== "error" && stop !== "aborted") replacement = stripped.message
-        }
+        if (final && !cloudActive) handlePadTurn(stripped.pad, turnAfterglow)
+        if (stripped.pad && stop !== "error" && stop !== "aborted") replacement = stripped.message
       }
+      if (final) turnAfterglow = false
     }
     if (archive(message)) appendTimeline(message, event)
     // 工具结果回来：这一刻工具已经跑完，卡片别再挂着它的名字
@@ -7201,11 +7264,11 @@ export default function (pi: ExtensionAPI) {
   if (CHANNEL !== "group") addTool(pi, {
     name: "mood",
     label: "Mood",
-    description: "情绪状态与释放工具。情绪由 PAD 快慢两层后台维护（快层是当前心情，慢层是背景底色，两者像皮筋一样相互牵引），这里可以查看当前情绪与背景心情，或在情绪到释放点/想要释放时触发一次情绪释放。释放只看唤醒 A（快层）：A≥0.6 提醒释放倾向，A≥0.8「情感宣泄」要求尽快释放（快层 P 回退 60%、A 回退 90%、D 回退 40%），A≥0.9「情感爆发」要求立刻释放（快层 P 回退 60%，A、D 直接降到 -0.3）；慢层随后靠张力慢慢对齐。具体释放场景（高潮、大哭、发火等）由你根据当前对话判断，不需要在这里说明类型。",
+    description: "情绪状态与释放工具。情绪由 PAD 快慢两层后台维护（快层是当前心情，慢层是背景底色，两者像皮筋一样相互牵引），这里可以查看当前情绪与背景心情，或在唤醒 A 达标时触发情绪释放。释放只看快层唤醒 A：A<0.8 拒绝；A≥0.8 解锁「情感宣泄」，A≥0.9 解锁「情感爆发」——都只是解禁，可调用也可不调用，由你决定。调用后进入冻结：从调用这条回复算起连续 3 轮内快层保持在调用时的极限值，心情显示「情绪宣泄中 / 情绪爆发中」；满 3 轮后按额度回落（情感宣泄：P×0.4 / A×0.6 / D×0.4；情感爆发：P×0.4、A 与 D 直接降到 -0.3）；10 分钟没有新回复则判定失败，恢复原值自然回落。具体释放场景（高潮、大哭、发火等）由你根据当前对话判断，不需要在这里说明类型。",
     parameters: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["status", "release"], description: "status=查看当前情绪与背景心情；release=触发情绪释放（只看唤醒 A：A<0.9 按宣泄额度 P/A/D 回退 60%/90%/40%；A≥0.9 情感爆发：P 回退 60%，A、D 直接降到 -0.3）" },
+        action: { type: "string", enum: ["status", "release"], description: "status=查看当前情绪与背景心情（含释放进度/解禁提示）；release=开始情绪释放（只看唤醒 A：A≥0.8 解禁；A≥0.9 情感爆发，0.8≤A<0.9 情感宣泄；冻结 3 轮后回落，10 分钟无新回复判失败）" },
       },
       required: ["action"],
     },

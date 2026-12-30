@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parsePadOnlyReply, parsePadTag, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
-import { applyPadDelta, buildPadSeries, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padWarning, PAD_CATHARSIS_TEXT, PAD_COOLDOWN_TEXT, PAD_CRITICAL_TEXT, PAD_EMOTION_LABELS, PAD_FAST_HALF_LIFE_MS, PAD_RELEASE_KEEP, PAD_SLOW_COUPLING, PAD_SLOW_HALF_LIFE_MS, PAD_WARN_TEXT, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
+import { applyPadDelta, buildPadSeries, decayPadState, emotionLabelText, emptyPadState, normalizePadState, notePadReleaseRound, padEmotion, padWarning, pendingReleaseLabel, PAD_CATHARSIS_TEXT, PAD_COOLDOWN_TEXT, PAD_CRITICAL_TEXT, PAD_EMOTION_LABELS, PAD_FAST_HALF_LIFE_MS, PAD_RELEASE_KEEP, PAD_RELEASE_ROUNDS, PAD_RELEASE_TIMEOUT_MS, PAD_SLOW_COUPLING, PAD_SLOW_HALF_LIFE_MS, PAD_WARN_TEXT, renderPadDoc, startPadRelease } from "../bin/pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const EXT = readFileSync(join(HERE, "..", "ext", "life-world.ts"), "utf8")
@@ -77,18 +77,42 @@ const mkState = (fast, slow = { p: 0, a: 0, d: 0 }, updatedAt = 1000, extra = {}
 let st = emptyPadState(1000)
 good("PAD：初始平静（快慢两层均为 0）", st.version === 3 && emotionLabelText(padEmotion(st.fast)) === "平静" && padWarning(st, 1000) === "" && st.slow.p === 0)
 for (let i = 0; i < 3; i++) st = applyPadDelta(st, { p: 0.2, a: 0.2, d: 0.1 }, 1000)
-good("PAD：偏移只进快层并累积到 A 0.6 提醒释放倾向", padWarning(st, 1000) === PAD_WARN_TEXT && Math.abs(st.fast.a - 0.6) < 1e-9 && st.slow.p < 0.05, `${JSON.stringify(st.fast)} / ${JSON.stringify(st.slow)} ${padWarning(st, 1000)}`)
+good("PAD：偏移只进快层并累积到 A 0.6 涌动提醒", padWarning(st, 1000) === PAD_WARN_TEXT && Math.abs(st.fast.a - 0.6) < 1e-9 && st.slow.p < 0.05, `${JSON.stringify(st.fast)} / ${JSON.stringify(st.slow)} ${padWarning(st, 1000)}`)
 st = applyPadDelta(st, { p: 0.2, a: 0.2, d: 0.1 }, 1000)
-good("PAD：A 到 0.8 为情感宣泄（要求尽快释放）", Math.abs(st.fast.a - 0.8) < 1e-9 && padWarning(st, 1000) === PAD_CATHARSIS_TEXT, `${JSON.stringify(st.fast)} ${padWarning(st, 1000)}`)
+good("PAD：A 到 0.8 显示情感宣泄解锁文案", Math.abs(st.fast.a - 0.8) < 1e-9 && padWarning(st, 1000) === PAD_CATHARSIS_TEXT, `${JSON.stringify(st.fast)} ${padWarning(st, 1000)}`)
 const cathBefore = { ...st.fast }
 const slowBefore = { ...st.slow }
-const released = releasePadState(st, 1000)
-good("PAD：情感宣泄按当前额度释放（P 留 40%/A 留 10%/D 留 60%），慢层不动", Math.abs(released.fast.p - cathBefore.p * PAD_RELEASE_KEEP.p) < 1e-4 && Math.abs(released.fast.a - cathBefore.a * PAD_RELEASE_KEEP.a) < 1e-4 && Math.abs(released.fast.d - cathBefore.d * PAD_RELEASE_KEEP.d) < 1e-4 && released.slow.p === slowBefore.p && released.slow.a === slowBefore.a && released.releaseCount === 1)
+const started = startPadRelease(st, 1000, "cli:cli")
+good("PAD：A≥0.8 可开始释放并进入冻结（tier=catharsis，冻结调用时值）", started.ok === true && started.tier === "catharsis" && started.state.pendingRelease?.tier === "catharsis" && started.state.pendingRelease.rounds === 0 && started.state.fast.p === cathBefore.p && started.state.fast.a === cathBefore.a && started.state.fast.d === cathBefore.d && padWarning(started.state, 1000) === "" && pendingReleaseLabel(started.state.pendingRelease) === "情绪宣泄中")
+good("PAD：低于 0.8 调用 release 被拒绝", (() => { const low = mkState({ p: 0.9, a: 0.7, d: 0.5 }, { p: 0, a: 0, d: 0 }, 1000); const r = startPadRelease(low, 1000, "cli:cli"); return r.ok === false && r.reason === "below" })())
+good("PAD：冻结期间忽略新的 <pad> 偏移、重复调用被拒绝、异会话回复不推进轮次", (() => {
+  const same = applyPadDelta(started.state, { p: 0.2, a: 0.2, d: 0.2 }, 1001)
+  const again = startPadRelease(started.state, 1001, "cli:cli")
+  const other = notePadReleaseRound(started.state, 1001, "qq:other")
+  return same.fast.p === cathBefore.p && same.fast.a === cathBefore.a && same.fast.d === cathBefore.d && again.ok === false && again.reason === "pending" && other.skipped === true && other.state.pendingRelease.rounds === 0
+})())
+const r1 = notePadReleaseRound(started.state, 1001, "cli:cli")
+const r2 = notePadReleaseRound(r1.state, 1002, "cli:cli")
+const r3 = notePadReleaseRound(r2.state, 1003, "cli:cli")
+good("PAD：释放需连续 3 轮（调用轮算第 1 轮），冻结期间快层保持极限值", r1.pending && r1.rounds === 1 && r2.pending && r2.rounds === 2 && r1.state.fast.a === cathBefore.a && r2.state.fast.a === cathBefore.a && r2.state.fast.p === cathBefore.p)
+good("PAD：满 3 轮按宣泄额度回落（P×0.4 / A×0.6 / D×0.4），慢层不动", r3.completed && r3.state.pendingRelease === null && Math.abs(r3.state.fast.p - cathBefore.p * PAD_RELEASE_KEEP.p) < 1e-4 && Math.abs(r3.state.fast.a - cathBefore.a * PAD_RELEASE_KEEP.a) < 1e-4 && Math.abs(r3.state.fast.d - cathBefore.d * PAD_RELEASE_KEEP.d) < 1e-4 && r3.state.releaseCount === 1 && r3.state.lastReleaseAt === new Date(1003).toISOString() && Math.abs(r3.state.slow.p - slowBefore.p) < 1e-3, JSON.stringify(r3.state.fast))
+good("PAD：冻结 10 分钟无新回复判失败，解除冻结并按调用前数值自然衰减", (() => {
+  const s0 = mkState({ p: 0.5, a: 0.9, d: 0.4 }, { p: 0.2, a: 0.2, d: 0.1 }, 1000)
+  const r = startPadRelease(s0, 1000, "cli:cli")
+  const at = decayPadState(r.state, 1000 + PAD_RELEASE_TIMEOUT_MS)
+  const after = decayPadState(at, 1000 + PAD_RELEASE_TIMEOUT_MS + 60_000)
+  const late = notePadReleaseRound(r.state, 1000 + PAD_RELEASE_TIMEOUT_MS + 1, "cli:cli")
+  return at.pendingRelease === null && Math.abs(at.fast.a - 0.9) < 1e-9 && after.fast.a < 0.9 && after.fast.a > 0.5 && late.failed === true && late.state.pendingRelease === null
+})())
 const burstStart = mkState({ p: 0.8, a: 0.95, d: 0.5 }, { p: 0.3, a: 0.3, d: 0.2 }, 1000)
-good("PAD：A 到 0.9 为情感爆发（要求立刻释放）", padWarning(burstStart, 1000) === PAD_CRITICAL_TEXT, padWarning(burstStart, 1000))
-const burst = releasePadState(burstStart, 1000)
-good("PAD：情感爆发释放 P 同 0.8，A/D 直接降到 -0.3，慢层不动", Math.abs(burst.fast.p - 0.32) < 1e-4 && burst.fast.a === -0.3 && burst.fast.d === -0.3 && burst.slow.p === 0.3 && burst.slow.a === 0.3 && burst.slow.d === 0.2 && burst.releaseCount === 1, JSON.stringify(burst.fast))
-good("PAD：A 恰好 0.9 算爆发（含释放分支），0.89 仍为宣泄", padWarning(mkState({ p: 0, a: 0.9, d: 0 }, { p: 0, a: 0, d: 0 }, 1000), 1000) === PAD_CRITICAL_TEXT && padWarning(mkState({ p: 0, a: 0.89, d: 0 }, { p: 0, a: 0, d: 0 }, 1000), 1000) === PAD_CATHARSIS_TEXT && (() => { const r = releasePadState(mkState({ p: 0.5, a: 0.9, d: 0.4 }, { p: 0, a: 0, d: 0 }, 1000), 1000); return Math.abs(r.fast.p - 0.2) < 1e-9 && r.fast.a === -0.3 && r.fast.d === -0.3 })())
+good("PAD：A 到 0.9 显示情感爆发解锁文案", padWarning(burstStart, 1000) === PAD_CRITICAL_TEXT, padWarning(burstStart, 1000))
+const bs = startPadRelease(burstStart, 1000, "cli:cli")
+good("PAD：A≥0.9 开始释放为 burst（情绪爆发中）", bs.ok === true && bs.tier === "burst" && pendingReleaseLabel(bs.state.pendingRelease) === "情绪爆发中")
+const b1 = notePadReleaseRound(bs.state, 1001, "cli:cli")
+const b2 = notePadReleaseRound(b1.state, 1002, "cli:cli")
+const b3 = notePadReleaseRound(b2.state, 1003, "cli:cli")
+good("PAD：情感爆发满 3 轮后 P×0.4、A/D 直接降到 -0.3，慢层不动", b3.completed && Math.abs(b3.state.fast.p - 0.8 * PAD_RELEASE_KEEP.p) < 1e-4 && b3.state.fast.a === -0.3 && b3.state.fast.d === -0.3 && Math.abs(b3.state.slow.p - 0.3) < 1e-3 && b3.state.releaseCount === 1, JSON.stringify(b3.state.fast))
+good("PAD：A 恰好 0.9 算爆发，0.89 为宣泄", padWarning(mkState({ p: 0, a: 0.9, d: 0 }, { p: 0, a: 0, d: 0 }, 1000), 1000) === PAD_CRITICAL_TEXT && padWarning(mkState({ p: 0, a: 0.89, d: 0 }, { p: 0, a: 0, d: 0 }, 1000), 1000) === PAD_CATHARSIS_TEXT && startPadRelease(mkState({ p: 0.5, a: 0.9, d: 0.4 }, { p: 0, a: 0, d: 0 }, 1000), 1000, "cli:cli").tier === "burst" && startPadRelease(mkState({ p: 0.5, a: 0.89, d: 0.4 }, { p: 0, a: 0, d: 0 }, 1000), 1000, "cli:cli").tier === "catharsis")
 good("PAD：快层约 15 分钟回落到慢层", (() => {
   const s = decayPadState(mkState({ p: 0.8, a: 0, d: 0 }, { p: 0, a: 0, d: 0 }, 0), 15 * 60_000)
   return s.fast.p > 0 && s.fast.p < 0.32 && Math.abs(s.fast.p - s.slow.p) < 0.06 && s.slow.p > 0.18
@@ -119,10 +143,18 @@ good("PAD：偏移只进快层，慢层保持不变", (() => {
   const next = applyPadDelta(start, { p: 0.25, a: -0.25, d: 0.1 }, 1000)
   return next.fast.p === 0.45 && next.fast.a === -0.15 && next.fast.d === 0.1 && next.slow.p === 0.3 && next.slow.a === 0.2 && next.slow.d === 0.1
 })())
-good("PAD：释放同一时刻只打快层，慢层原样", (() => {
+good("PAD：释放完成只打快层，慢层原样", (() => {
   const start = mkState({ p: 0.8, a: 0.8, d: 0.5 }, { p: 0.3, a: 0.3, d: 0.2 }, 1000)
-  const rel = releasePadState(start, 1000)
-  return Math.abs(rel.fast.p - 0.32) < 1e-9 && Math.abs(rel.fast.a - 0.08) < 1e-9 && Math.abs(rel.fast.d - 0.3) < 1e-9 && rel.slow.p === 0.3 && rel.slow.a === 0.3 && rel.slow.d === 0.2
+  const r0 = startPadRelease(start, 1000, "cli:cli")
+  const r1 = notePadReleaseRound(r0.state, 1000, "cli:cli")
+  const r2 = notePadReleaseRound(r1.state, 1000, "cli:cli")
+  const r3 = notePadReleaseRound(r2.state, 1000, "cli:cli")
+  return Math.abs(r3.state.fast.p - 0.32) < 1e-9 && Math.abs(r3.state.fast.a - 0.48) < 1e-9 && Math.abs(r3.state.fast.d - 0.2) < 1e-9 && Math.abs(r3.state.slow.p - 0.3) < 1e-9 && Math.abs(r3.state.slow.a - 0.3) < 1e-9 && Math.abs(r3.state.slow.d - 0.2) < 1e-9
+})())
+good("PAD：心情文档在释放中显示进度", (() => {
+  const r = startPadRelease(mkState({ p: 0.5, a: 0.85, d: 0.4 }, { p: 0.2, a: 0.2, d: 0.1 }, 1000), 1000, "cli:cli")
+  const doc = renderPadDoc(r.state, 1000)
+  return doc.includes("情绪宣泄中（进行中 · 已完成 0/3 轮）")
 })())
 good("PAD：张力参数与常量", PAD_FAST_HALF_LIFE_MS === 3.5 * 60_000 && PAD_SLOW_HALF_LIFE_MS === 2 * 3600_000 && PAD_SLOW_COUPLING === 0.3)
 good("PAD：v2 旧状态迁移为快层=旧 pad、慢层=30%", (() => {
@@ -229,6 +261,20 @@ good("PAD 轨迹：两层衰减、事件跳变、释放标记与时间窗", (() 
   const last = s.points[s.points.length - 1]
   return s.from === now - 24 * h && s.to === now && evPts.length === 3 && !!rel && rel.label && first.p === 0 && typeof first.sp === "number" && last.t === new Date(now).toISOString() && last.sp > 0 && Math.abs(last.p - last.sp) < 0.05
 })())
+good("PAD 轨迹：释放冻结期快层保持水平平台，超时后自然衰减", (() => {
+  const now = 10_000_000
+  const t0 = now - 30 * 60_000
+  const ev = [
+    { t: new Date(now - 60 * 60_000).toISOString(), fast: { p: 0.6, a: 0.55, d: 0.3 }, slow: { p: 0.2, a: 0.15, d: 0.1 } },
+    { t: new Date(t0).toISOString(), fast: { p: 0.6, a: 0.85, d: 0.3 }, slow: { p: 0.25, a: 0.18, d: 0.11 }, kind: "release-hold", holdUntil: new Date(t0 + PAD_RELEASE_TIMEOUT_MS).toISOString() },
+  ]
+  const s = buildPadSeries(ev, { hours: 24, now })
+  const inHold = s.points.filter((x) => { const t = Date.parse(x.t); return t > t0 + 60_000 && t < t0 + 9 * 60_000 })
+  const held = inHold.length > 0 && inHold.every((x) => Math.abs(x.a - 0.85) < 1e-6)
+  const after = s.points.filter((x) => Date.parse(x.t) > t0 + 11 * 60_000)
+  const decayed = after.some((x) => x.a < 0.84 && x.a > 0.72)
+  return held && decayed
+})())
 good("PAD 轨迹：时间窗过滤旧事件并从窗口前两层状态起步", (() => {
   const now = 10_000_000
   const h = 3600_000
@@ -290,7 +336,7 @@ good("情绪：moodLine 读 PAD 状态而不是整篇 心情.md", (() => {
 good("情绪：不再引用 心情-存档", !EXT.includes("心情-存档") && !LWBOARD.includes("心情-存档"))
 good("情绪：结构化输出只在 QQ 私聊启用", EXT.includes('return CHANNEL === "qq" && ROLE !== "group" && !JUDGE'))
 good("情绪：系统提示含 <inner>/<pad>/<reply> 与反较真要求", EXT.includes('"<inner>"') && EXT.includes("<reply>") && EXT.includes("审稿/论辩评分") && EXT.includes("不要默认索要"))
-good("情绪：message_end 只解析结构化 <inner> 里的 pad 并写状态", EXT.includes("parseStructuredReply(messageText(message)).pad") && EXT.includes("applyReportedPad(pad)") && EXT.includes("const final = stop !== \"toolUse\" && stop !== \"error\" && stop !== \"aborted\""))
+good("情绪：message_end 只解析结构化 <inner> 里的 pad 并写状态", EXT.includes("parseStructuredReply(messageText(message)).pad") && EXT.includes("handlePadTurn(pad, turnAfterglow)") && EXT.includes("const final = stop !== \"toolUse\" && stop !== \"error\" && stop !== \"aborted\""))
 good("情绪：CLI/home 只注入 PAD 上报块，不带聊天结构化", (() => {
   const i = EXT.indexOf("if (!cloudActive) {")
   const j = EXT.indexOf("\n    }", i)
@@ -300,7 +346,7 @@ good("情绪：CLI/home 只注入 PAD 上报块，不带聊天结构化", (() =>
   const padBlock = pin >= 0 && pj > pin ? EXT.slice(pin, pj) : ""
   return block.includes("structuredChatEnabled()") && block.includes("padOnlyPromptBlock()") && !padBlock.includes("<inner>") && !padBlock.includes("<reply>") && padBlock.includes("<pad") && EXT.includes('ROLE === "cli" || ROLE === "home"')
 })())
-good("情绪：CLI/home 输出剥离尾部 pad、解析 pad 并替换最终消息（含 toolUse 只剥不记）", EXT.includes("stripMessageTailPad(message)") && EXT.includes("if (final && !cloudActive) applyReportedPad(stripped.pad)") && EXT.includes("if (replacement) return { message: replacement }") && EXT.includes("function assistantVisibleText(") && EXT.includes("function stripMessageTailPad("))
+good("情绪：CLI/home 输出剥离尾部 pad、解析 pad 并替换最终消息（含 toolUse 只剥不记）", EXT.includes("stripMessageTailPad(message)") && EXT.includes("if (final && !cloudActive) handlePadTurn(stripped.pad, turnAfterglow)") && EXT.includes("if (replacement) return { message: replacement }") && EXT.includes("function assistantVisibleText(") && EXT.includes("function stripMessageTailPad("))
 good("情绪：云端不给状态行/结构化提示/PAD 写入", EXT.includes("stateText(!cloudActive && CHANNEL !== \"group\")") && EXT.includes("if (!cloudActive) {") && EXT.includes("const cloudActive = cloudActiveFor(ctx)") && EXT.includes("if (final && !cloudActive) {"))
 good("情绪：启动同步无状态也生成空展示文档", (() => {
   const i = EXT.indexOf("function syncEmotionDoc(")
@@ -310,18 +356,18 @@ good("情绪：启动同步无状态也生成空展示文档", (() => {
 })())
 good("情绪：归档与时间线按通道剥离 reply/pad", EXT.includes('if (role === "assistant") text = assistantVisibleText(text).trim()') && EXT.includes('if (role === "assistant") raw = assistantVisibleText(raw)'))
 good("情绪：QQ 桥接只对 QQ 私聊剥离 reply，空结构化回复兜底", QQBRIDGE.includes("this.channel === \"qq\" ? visibleReply(rawText) : rawText") && QQBRIDGE.includes("emptyStructured") && QQBRIDGE.includes("collected.push(\"……\")"))
-good("情绪：释放带冷却校验", EXT.includes("padReleaseCooldownRemaining(loaded.state, now)") && EXT.includes("刚释放过，还在冷却中"))
+good("情绪：释放走开始→冻结→三轮/超时状态机", EXT.includes("startPadRelease(decayed, now, releaseScope())") && EXT.includes("notePadReleaseRound(raw, now, releaseScope())") && EXT.includes("settlePendingRelease()") && EXT.includes("release-failed") && EXT.includes("release-hold") && EXT.includes('res.reason === "cooldown"') && EXT.includes("刚释放过，还在冷却中") && EXT.includes("还没到宣泄点"))
 good("情绪：每日回顾提示改成 PAD 语义", !EXT.includes("心情用 mood 工具维护（到期自动失效") && EXT.includes("情绪由 PAD 状态后台维护"))
 good("情绪：lwboard 用 PAD 状态生成概览情绪（快层当前 + 慢层标签）", LWBOARD.includes('join(WORLD, "identity", "情绪.json")') && LWBOARD.includes("padWarning(st, now)") && LWBOARD.includes("emotionLabelText") && LWBOARD.includes("slowLabel") && LWBOARD.includes("st.fast"))
-good("情绪：PAD 历史落盘两层与释放标记", EXT.includes('const EMOTION_HISTORY_FILE = join(IDENTITY_DIR, "情绪-历史.jsonl")') && EXT.includes("appendEmotionHistory(state, kind)") && EXT.includes("fast: state.fast, slow: state.slow") && EXT.includes('persistEmotionState(next, "release")'))
+good("情绪：PAD 历史落盘两层、释放标记与冻结 holdUntil", EXT.includes('const EMOTION_HISTORY_FILE = join(IDENTITY_DIR, "情绪-历史.jsonl")') && EXT.includes("appendEmotionHistory(state, kind)") && EXT.includes("fast: state.fast, slow: state.slow") && EXT.includes('persistEmotionState(res.state, "release")') && EXT.includes('persistEmotionState(res.state, "release-hold")') && EXT.includes("entry.holdUntil") && EXT.includes("PAD_RELEASE_TIMEOUT_MS"))
 good("情绪：PAD 上报指令三轴独立、含负向锚点且强调负值不代表不好", (() => {
   const fn = EXT.slice(EXT.indexOf("function padReportRules()"), EXT.indexOf("function structuredPromptBlock()"))
   const st = EXT.slice(EXT.indexOf("function structuredPromptBlock()"), EXT.indexOf("function padOnlyPromptBlock()"))
   const po = EXT.slice(EXT.indexOf("function padOnlyPromptBlock()"), EXT.indexOf("function moodTool("))
   return fn.includes("每条最终回复都必须带完整的 <pad ...>...</pad>") && fn.includes("不要写成 [pad]") && fn.includes("三轴各自独立判断") && fn.includes("±0.05 小幅、±0.15 中幅、±0.25 强") && fn.includes("多数回合不超过 0.1") && fn.includes("负值只表示方向") && fn.includes("不代表不好") && fn.includes("被否定/冷落/无聊/被冒犯 → −") && fn.includes("兴奋/紧张/被戳中/来劲 → +") && fn.includes("被牵着走/被命令/顺从/没把握 → −") && fn.includes("用户吩咐做琐事 → p=0.00 a=-0.05 d=-0.08") && fn.includes("p=0.03 a=-0.10 d=0.00") && !fn.includes("以 <pad ...>...</pad> 结尾") && st.includes("...padReportRules()") && po.includes("...padReportRules()") && st.includes("<pad> 只能放在 <inner> 里一次") && po.includes("最后检查一遍")
 })())
-good("情绪：释放提示与 mood 工具文档按 A 阈值分情感宣泄/情感爆发", EXT.includes("情感宣泄") && EXT.includes("情感爆发") && EXT.includes("主动释放") && EXT.includes("A、D 直接降到 -0.3") && EXT.includes("只看唤醒 A") && EXT.includes("A≥0.6 提醒释放倾向") && EXT.includes("A≥0.8「情感宣泄」") && EXT.includes("A≥0.9「情感爆发」"))
-good("情绪：张力模型只把偏移加到快层、释放只打快层", EXT.includes("applyPadDelta(loaded.state, delta)") && EXT.includes("releasePadState(loaded.state, now)") && EXT.includes("背景心情保留"))
+good("情绪：释放提示/工具文档按 A 解锁、情绪宣泄/情绪爆发中与三轮冻结超时", EXT.includes("情感宣泄已解禁") && EXT.includes("情感爆发已解禁") && EXT.includes("也可不调用") && EXT.includes("情绪宣泄中") && EXT.includes("情绪爆发中") && EXT.includes("10 分钟没有新回复") && EXT.includes("P×0.4 / A×0.6 / D×0.4") && EXT.includes("A 与 D 直接降到 -0.3") && EXT.includes("还没到宣泄点") && EXT.includes("冻结在调用时的极限值") && EXT.includes("连续 3 轮") && !EXT.includes("要求尽快释放") && !EXT.includes("要求立刻释放"))
+good("情绪：张力模型只把偏移加到快层、冻结期间忽略偏移并推进轮次", EXT.includes("applyPadDelta(raw, delta, now)") && EXT.includes("handlePadTurn(stripped.pad, turnAfterglow)") && EXT.includes("if (afterglow) return true") && EXT.includes("notePadReleaseRound(raw, now, releaseScope())") && EXT.includes("pendingReleaseLabel"))
 good("情绪：lwboard 暴露 /api/emotion 轨迹接口与 ALMA 24 个情绪坐标", LWBOARD.includes('url.pathname === "/api/emotion"') && LWBOARD.includes("buildPadSeries(events") && LWBOARD.includes('join(WORLD, "identity", "情绪-历史.jsonl")') && LWBOARD.includes("points: series.points") && LWBOARD.includes("PAD_EMOTION_LABELS") && LWBOARD.includes("labels: PAD_EMOTION_LABELS"))
 good("看板：此刻模块用 PAD 三维图替换短期印象", BOARD.includes('id="pad-chart"') && BOARD.includes('id="pad-range"') && BOARD.includes("padProject") && BOARD.includes("/api/emotion?hours=") && BOARD.includes("renderEmotionSnapshot") && !BOARD.includes('id="now-imps"') && !BOARD.includes("loadNowImps"))
 good("看板：此刻展示背景慢层（文案/状态条刻度/三维虚线）", BOARD.includes('id="now-mood-bg"') && BOARD.includes('id="pad-p-slow"') && BOARD.includes("背景慢层") && BOARD.includes("slowPts") && BOARD.includes("慢层 P/A/D"))
@@ -407,6 +453,11 @@ try {
   const crit = await get("/api/overview")
   good("概览情绪：A≥0.9 显示情感爆发提示", String(crit.mood).includes(PAD_CRITICAL_TEXT), JSON.stringify(crit.mood))
   good("概览情绪：结构化快照含快慢两层/阈值/提示", crit.emotion?.state?.label === "满足" && crit.emotion.state.percent >= 90 && crit.emotion.state.warning === PAD_CRITICAL_TEXT && typeof crit.emotion.state.pad?.p === "number" && typeof crit.emotion.state.slow?.p === "number" && typeof crit.emotion.state.slowLabel === "string", JSON.stringify(crit.emotion).slice(0, 260))
+
+  const pnow = new Date().toISOString()
+  writeFileSync(emoFile, JSON.stringify({ version: 3, fast: { p: 0.7, a: 0.92, d: 0.3 }, slow: { p: 0.2, a: 0.2, d: 0.1 }, updatedAt: pnow, lastReleaseAt: null, releaseCount: 0, pendingRelease: { tier: "burst", calledAt: pnow, lastAt: pnow, rounds: 1 } }, null, 2))
+  const pend = await get("/api/overview")
+  good("概览情绪：释放冻结中显示情绪爆发中/宣泄中，不弹阈值提示", pend.emotion?.state?.label === "情绪爆发中" && pend.emotion?.state?.pending?.tier === "burst" && pend.emotion?.state?.pending?.rounds === 1 && pend.emotion?.state?.warning === "" && String(pend.mood).includes("情绪爆发中"), JSON.stringify(pend.emotion?.state).slice(0, 260))
 
   const historyFile = join(identity, "情绪-历史.jsonl")
   writeFileSync(historyFile, [

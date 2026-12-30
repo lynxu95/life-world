@@ -1,24 +1,28 @@
 // PAD 情绪状态（纯函数，扩展 / 看板 / 测试共用）
 // P=愉悦 A=唤醒 D=掌控，范围 -1~1。
-// 展示强度取最大轴绝对值（含负向低落/不安）；释放警示只看唤醒 A（快层，正向）：
-// 到 0.6 提醒释放倾向；到 0.8 情感宣泄（要求尽快释放，按 PAD_RELEASE_KEEP 额度）；
-// 到 0.9 情感爆发（要求立刻释放，P 同 0.8，A、D 直接降到 -0.3）；负向 A 不会触发释放警示。
+// 展示强度取最大轴绝对值（含负向低落/不安）；释放提示只看唤醒 A（快层，正向）：
+// 到 0.6 情绪开始涌动（纯提醒）；到 0.8 解锁「情感宣泄」（尽快释放，按 PAD_RELEASE_KEEP 额度）；
+// 到 0.9 解锁「情感爆发」（立刻释放，P 同宣泄，A、D 直接降到 -0.3）；负向 A 不会触发。
+// 释放改为「冻结 3 轮 + 10 分钟超时」：调用后快层冻结在调用时的极限值，连续 3 轮回复完成后
+// 才按上述额度回落；10 分钟没有新回复则判定失败，解除冻结并自然衰减（不乘额度）。
 
 export const PAD_VERSION = 3
 export const PAD_WARN = 0.6
 export const PAD_CATHARSIS = 0.8
 export const PAD_CRITICAL = 0.9
 export const PAD_BURST_RESET = -0.3 // 情感爆发时 A、D 直接降到的值
-export const PAD_RELEASE_KEEP = { p: 0.4, a: 0.1, d: 0.6 } // 宣泄额度（快层）：P 留 40% / A 留 10% / D 留 60%
+export const PAD_RELEASE_KEEP = { p: 0.4, a: 0.6, d: 0.4 } // 情感宣泄额度（快层）：P×0.4 / A×0.6 / D×0.4
+export const PAD_RELEASE_ROUNDS = 3 // 冻结需要的连续助手回复轮数（调用轮算第 1 轮）
+export const PAD_RELEASE_TIMEOUT_MS = 10 * 60_000 // 10 分钟没有新回复 → 判定失败
 export const PAD_STEP_LIMIT = 0.25 // 单轮偏移上限，防情绪瞬移
 export const PAD_FAST_HALF_LIFE_MS = 3.5 * 60_000 // 快层向慢层靠拢：张力差值半衰期 3.5 分钟（约 15 分钟对齐）
 export const PAD_SLOW_HALF_LIFE_MS = 2 * 60 * 60_000 // 慢层向基准衰减：半衰期 2 小时（约 8 小时回到基准附近）
 export const PAD_SLOW_COUPLING = 0.3 // 张力中分给慢层的比例 r = k_m / (k_f + k_m)
 export const PAD_RELEASE_COOLDOWN_MS = 5 * 60_000
-export const PAD_WARN_TEXT = "情绪有些涌动，想释放时可以释放"
-export const PAD_CATHARSIS_TEXT = "情感宣泄：要求尽快释放"
-export const PAD_CRITICAL_TEXT = "情感爆发：要求立刻释放"
-export const PAD_COOLDOWN_TEXT = "情感宣泄：冷却中，稍后再释放"
+export const PAD_WARN_TEXT = "情绪开始涌动，意志力逐渐减弱"
+export const PAD_CATHARSIS_TEXT = "难以控制涌动的情绪，但未到极限"
+export const PAD_CRITICAL_TEXT = "你逼近极限，已经无法忍耐躁动的情绪，急需释放"
+export const PAD_COOLDOWN_TEXT = "情绪宣泄：冷却中，稍后再释放"
 
 const clamp = (n, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, Number.isFinite(n) ? n : 0))
 const round4 = (n) => Math.round(n * 10000) / 10000
@@ -86,6 +90,7 @@ export function emptyPadState(now = Date.now()) {
     updatedAt: new Date(now).toISOString(),
     lastReleaseAt: null,
     releaseCount: 0,
+    pendingRelease: null,
   }
 }
 
@@ -112,6 +117,21 @@ export function normalizePadState(raw, now = Date.now()) {
   }
   const updated = Date.parse(String(raw.updatedAt || ""))
   const released = Date.parse(String(raw.lastReleaseAt || ""))
+  let pendingRelease = null
+  const pr = raw.pendingRelease
+  if (pr && typeof pr === "object" && !Array.isArray(pr) && (pr.tier === "catharsis" || pr.tier === "burst")) {
+    const last = Date.parse(String(pr.lastAt || pr.calledAt || ""))
+    if (Number.isFinite(last)) {
+      const called = Date.parse(String(pr.calledAt || ""))
+      pendingRelease = {
+        tier: pr.tier,
+        calledAt: Number.isFinite(called) ? new Date(called).toISOString() : new Date(last).toISOString(),
+        lastAt: new Date(last).toISOString(),
+        rounds: Math.max(0, Math.min(PAD_RELEASE_ROUNDS - 1, Math.floor(Number(pr.rounds) || 0))),
+        ...(typeof pr.scope === "string" && pr.scope ? { scope: pr.scope.slice(0, 60) } : {}),
+      }
+    }
+  }
   return {
     version: PAD_VERSION,
     fast,
@@ -119,15 +139,49 @@ export function normalizePadState(raw, now = Date.now()) {
     updatedAt: Number.isFinite(updated) ? new Date(updated).toISOString() : base.updatedAt,
     lastReleaseAt: Number.isFinite(released) ? new Date(released).toISOString() : null,
     releaseCount: Math.max(0, Math.floor(Number(raw.releaseCount) || 0)),
+    pendingRelease,
   }
 }
 
-/** 快慢两层按时间衰减；返回新状态（不修改入参） */
+/** 快层被冻结时慢层单独演化：M' = k_m·F - (k_m + λ)·M（F 固定） */
+function decayPinnedFast(fast, slow, ms) {
+  const out = {}
+  const rate = K_SLOW + SLOW_RATE
+  const k = Math.exp(-rate * Math.max(0, ms))
+  for (const key of ["p", "a", "d"]) {
+    const f = Number(fast?.[key]) || 0, m = Number(slow?.[key]) || 0
+    const eq = (K_SLOW / rate) * f
+    out[key] = round4(clamp(m + (eq - m) * (1 - k)))
+  }
+  return out
+}
+
+/** 释放进行中/已超时的快层显示文案 */
+export function pendingReleaseLabel(p) {
+  if (!p || typeof p !== "object") return ""
+  return p.tier === "burst" ? "情绪爆发中" : "情绪宣泄中"
+}
+
+/** 快慢两层按时间衰减；返回新状态（不修改入参）。pendingRelease 期间快层冻结、慢层照常演化，超时则解除冻结自然衰减 */
 export function decayPadState(state, now = Date.now()) {
   const s = normalizePadState(state, now)
   const from = Date.parse(s.updatedAt)
   const elapsed = Number.isFinite(from) ? Math.max(0, now - from) : 0
   if (elapsed <= 0) return { ...s, updatedAt: new Date(now).toISOString() }
+  if (s.pendingRelease) {
+    const p = s.pendingRelease
+    const lastAt = Date.parse(p.lastAt || p.calledAt)
+    const holdEnd = Number.isFinite(lastAt) ? lastAt + PAD_RELEASE_TIMEOUT_MS : from
+    if (now >= holdEnd) {
+      const holdMs = Math.max(0, Math.min(elapsed, holdEnd - from))
+      const slowHeld = decayPinnedFast(s.fast, s.slow, holdMs)
+      const after = Math.max(0, elapsed - holdMs)
+      const post = after > 0 ? decayLayers(s.fast, slowHeld, after) : { fast: { ...s.fast }, slow: slowHeld }
+      return { ...s, fast: post.fast, slow: post.slow, pendingRelease: null, updatedAt: new Date(now).toISOString() }
+    }
+    const slowHeld = decayPinnedFast(s.fast, s.slow, elapsed)
+    return { ...s, fast: { ...s.fast }, slow: slowHeld, pendingRelease: p, updatedAt: new Date(now).toISOString() }
+  }
   const layers = decayLayers(s.fast, s.slow, elapsed)
   return { ...s, fast: layers.fast, slow: layers.slow, updatedAt: new Date(now).toISOString() }
 }
@@ -205,9 +259,10 @@ export function emotionLabelText(e) {
   return e.level ? `${e.label}（${e.level} · ${e.percent}%）` : e.label
 }
 
-/** 释放提示（只看快层 A）：≥0.6 提醒倾向 / ≥0.8 情感宣泄 / ≥0.9 情感爆发（冷却期内不重复报爆发） */
+/** 释放提示（只看快层 A）：≥0.6 涌动提醒 / ≥0.8 情感宣泄 / ≥0.9 情感爆发；冻结中不提示 */
 export function padWarning(state, now = Date.now()) {
   const s = decayPadState(state, now)
+  if (s.pendingRelease) return ""
   const a = padTriggerIntensity(s.fast)
   const cooling = padReleaseCooldownRemaining(s, now) > 0
   if (cooling) {
@@ -224,6 +279,7 @@ export function padWarning(state, now = Date.now()) {
 /** 应用模型上报的 p/a/d 偏移：先按时间衰减，再把偏移加到快层（慢层只靠张力跟随） */
 export function applyPadDelta(state, delta, now = Date.now()) {
   const s = decayPadState(state, now)
+  if (s.pendingRelease) return s // 释放冻结期间忽略新的情绪偏移
   if (!delta || typeof delta !== "object") return s
   const lim = PAD_STEP_LIMIT
   const dp = clamp(Number(delta.p) || 0, -lim, lim)
@@ -240,28 +296,54 @@ export function applyPadDelta(state, delta, now = Date.now()) {
   }
 }
 
-/** 情绪释放：只打快层。A < 0.9（含 0.8 情感宣泄及手动释放）：P 留 40% / A 留 10% / D 留 60%；
- *  A ≥ 0.9（情感爆发）：P 留 40%，A、D 直接降到 -0.3。慢层不动，之后靠张力慢慢与快层对齐 */
-export function releasePadState(state, now = Date.now()) {
+/** 开始一次情绪释放（只看快层 A）：A≥0.8 才解禁；A≥0.9 为情感爆发（tier=burst），0.8≤A<0.9 为情感宣泄（tier=catharsis）。
+ *  调用后进入冻结：快层维持在调用时的极限值；从调用轮算起连续 3 轮助手最终回复完成后才按额度回落；
+ *  10 分钟没有新回复则判定失败，解除冻结并自然衰减。 */
+export function startPadRelease(state, now = Date.now(), scope = "") {
   const s = decayPadState(state, now)
-  const burst = padTriggerIntensity(s.fast) >= PAD_CRITICAL
-  const fast = burst
-    ? {
-        p: round4(s.fast.p * PAD_RELEASE_KEEP.p),
-        a: PAD_BURST_RESET,
-        d: PAD_BURST_RESET,
-      }
-    : {
-        p: round4(s.fast.p * PAD_RELEASE_KEEP.p),
-        a: round4(s.fast.a * PAD_RELEASE_KEEP.a),
-        d: round4(s.fast.d * PAD_RELEASE_KEEP.d),
-      }
-  return {
+  if (s.pendingRelease) return { ok: false, reason: "pending", state: s, pending: s.pendingRelease }
+  const cooling = padReleaseCooldownRemaining(s, now)
+  if (cooling > 0) return { ok: false, reason: "cooldown", state: s, cooling }
+  const a = padTriggerIntensity(s.fast)
+  if (a < PAD_CATHARSIS) return { ok: false, reason: "below", state: s, a }
+  const iso = new Date(now).toISOString()
+  const tier = a >= PAD_CRITICAL ? "burst" : "catharsis"
+  const next = {
     ...s,
-    fast,
-    lastReleaseAt: new Date(now).toISOString(),
-    releaseCount: (s.releaseCount || 0) + 1,
-    updatedAt: new Date(now).toISOString(),
+    pendingRelease: { tier, calledAt: iso, lastAt: iso, rounds: 0, ...(scope ? { scope: String(scope).slice(0, 60) } : {}) },
+    updatedAt: iso,
+  }
+  return { ok: true, state: next, tier }
+}
+
+/** 记一轮释放进度（助手最终回复）：调用轮算第 1 轮；满 3 轮完成释放；超时判失败 */
+export function notePadReleaseRound(state, now = Date.now(), scope = "") {
+  const raw = normalizePadState(state, now)
+  const pr = raw.pendingRelease
+  if (!pr) return { state: decayPadState(raw, now), pending: false, completed: false, failed: false, skipped: true }
+  const lastAt = Date.parse(pr.lastAt || pr.calledAt)
+  if (!Number.isFinite(lastAt) || now - lastAt >= PAD_RELEASE_TIMEOUT_MS) {
+    return { state: decayPadState(raw, now), pending: false, completed: false, failed: true, tier: pr.tier }
+  }
+  if (pr.scope && scope && pr.scope !== scope) {
+    return { state: decayPadState(raw, now), pending: true, completed: false, failed: false, skipped: true, tier: pr.tier, rounds: pr.rounds }
+  }
+  const dec = decayPadState(raw, now)
+  const rounds = (pr.rounds || 0) + 1
+  const iso = new Date(now).toISOString()
+  if (rounds >= PAD_RELEASE_ROUNDS) {
+    const fast = dec.fast
+    const nextFast = pr.tier === "burst"
+      ? { p: round4(fast.p * PAD_RELEASE_KEEP.p), a: PAD_BURST_RESET, d: PAD_BURST_RESET }
+      : { p: round4(fast.p * PAD_RELEASE_KEEP.p), a: round4(fast.a * PAD_RELEASE_KEEP.a), d: round4(fast.d * PAD_RELEASE_KEEP.d) }
+    return {
+      state: { ...dec, fast: nextFast, pendingRelease: null, lastReleaseAt: iso, releaseCount: (dec.releaseCount || 0) + 1, updatedAt: iso },
+      pending: false, completed: true, failed: false, tier: pr.tier, rounds: PAD_RELEASE_ROUNDS,
+    }
+  }
+  return {
+    state: { ...dec, pendingRelease: { ...pr, rounds, lastAt: iso }, updatedAt: iso },
+    pending: true, completed: false, failed: false, tier: pr.tier, rounds,
   }
 }
 
@@ -294,7 +376,9 @@ export function buildPadSeries(events, { hours = 24, now = Date.now() } = {}) {
         d: round4(fast.d * PAD_SLOW_COUPLING),
       }
     }
-    list.push({ t, fast, slow, kind: typeof e?.kind === "string" ? e.kind : "" })
+    const kind = typeof e?.kind === "string" ? e.kind : ""
+    const hu = Date.parse(String(e?.holdUntil || ""))
+    list.push({ t, fast, slow, kind, holdUntil: Number.isFinite(hu) ? hu : (kind === "release-hold" ? t + PAD_RELEASE_TIMEOUT_MS : 0) })
   }
   list.sort((x, y) => x.t - y.t)
   const dedup = []
@@ -312,20 +396,34 @@ export function buildPadSeries(events, { hours = 24, now = Date.now() } = {}) {
       label: padEmotion(fast).label, sLabel: padEmotion(slow).label, ...(kind ? { kind } : {}), ...(ev ? { ev: true } : {}),
     })
   }
+  const stepState = (fast, slow, ms, holdUntil, baseT) => {
+    if (ms <= 0) return { fast: { ...fast }, slow: { ...slow } }
+    if (holdUntil && holdUntil > baseT) {
+      const holdMs = Math.max(0, Math.min(ms, holdUntil - baseT))
+      const slowHeld = decayPinnedFast(fast, slow, holdMs)
+      const after = ms - holdMs
+      if (after <= 0) return { fast: { ...fast }, slow: slowHeld }
+      return decayLayers(fast, slowHeld, after)
+    }
+    return decayLayers(fast, slow, ms)
+  }
   let idx = 0
   let startState = { fast: { ...zero }, slow: { ...zero } }
   let startKind = ""
   let startEv = false
+  let startHoldUntil = 0
   while (idx < dedup.length && dedup[idx].t <= from) {
     const e = dedup[idx]
-    startState = decayLayers(e.fast, e.slow, from - e.t)
+    startState = stepState(e.fast, e.slow, from - e.t, e.holdUntil, e.t)
     startKind = e.t === from ? e.kind : ""
     startEv = e.t === from
+    startHoldUntil = e.holdUntil || 0
     idx++
   }
   push(from, startState.fast, startState.slow, startKind, startEv)
   let prevT = from
   let prevState = startState
+  let prevHoldUntil = startHoldUntil
   const advance = (t1) => {
     const gap = t1 - prevT
     if (gap <= 0) return
@@ -335,7 +433,7 @@ export function buildPadSeries(events, { hours = 24, now = Date.now() } = {}) {
     for (let s = 1; s <= fastSteps; s++) {
       const dt = (detailed * s) / fastSteps
       if (dt >= gap) break
-      const st = decayLayers(prevState.fast, prevState.slow, dt)
+      const st = stepState(prevState.fast, prevState.slow, dt, prevHoldUntil, prevT)
       push(prevT + dt, st.fast, st.slow)
     }
     if (gap > detailed) {
@@ -344,11 +442,11 @@ export function buildPadSeries(events, { hours = 24, now = Date.now() } = {}) {
       for (let s = 1; s <= slowSteps; s++) {
         const dt = detailed + (rest * s) / slowSteps
         if (dt >= gap) break
-        const st = decayLayers(prevState.fast, prevState.slow, dt)
+        const st = stepState(prevState.fast, prevState.slow, dt, prevHoldUntil, prevT)
         push(prevT + dt, st.fast, st.slow)
       }
     }
-    prevState = decayLayers(prevState.fast, prevState.slow, gap)
+    prevState = stepState(prevState.fast, prevState.slow, gap, prevHoldUntil, prevT)
     prevT = t1
   }
   for (; idx < dedup.length; idx++) {
@@ -358,6 +456,7 @@ export function buildPadSeries(events, { hours = 24, now = Date.now() } = {}) {
     push(e.t, e.fast, e.slow, e.kind, true)
     prevState = { fast: e.fast, slow: e.slow }
     prevT = e.t
+    prevHoldUntil = e.holdUntil || 0
   }
   if (now > prevT) {
     advance(now)
@@ -373,13 +472,17 @@ export function renderPadDoc(state, now = Date.now()) {
   const e = padEmotion(s.fast)
   const slowE = padEmotion(s.slow)
   const warn = padWarning(s, now)
+  const pendingLabel = pendingReleaseLabel(s.pendingRelease)
+  const curLine = pendingLabel
+    ? `${pendingLabel}（进行中 · 已完成 ${s.pendingRelease.rounds}/${PAD_RELEASE_ROUNDS} 轮）`
+    : emotionLabelText(e)
   const signed = (n) => `${n >= 0 ? "+" : ""}${Number(n).toFixed(2)}`
   return [
     "<!-- 由情绪系统自动生成，只用于展示，请勿手动编辑；情绪通过 mood 工具与结构化输出维护。 -->",
     "# 心情",
     "",
     "## 当前情绪",
-    `- ${emotionLabelText(e)}`,
+    `- ${curLine}`,
     `- PAD：愉悦 ${signed(s.fast.p)} · 唤醒 ${signed(s.fast.a)} · 掌控 ${signed(s.fast.d)}`,
     `- 背景：${emotionLabelText(slowE)}（PAD ${signed(s.slow.p)} · ${signed(s.slow.a)} · ${signed(s.slow.d)}）`,
     `- 最近更新：${fmtTime(raw.updatedAt)}`,

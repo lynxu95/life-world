@@ -2625,7 +2625,7 @@ function renderEmotionSnapshot(em) {
   const percent = st.percent != null ? st.percent : Math.round((Number(st.intensity) || 0) * 100)
   $("now-mood").textContent = st.label || "平静"
   const metaEl = $("now-mood-meta")
-  if (metaEl) metaEl.textContent = st.level ? `${st.level} · ${percent}%` : "平稳"
+  if (metaEl) metaEl.textContent = st.pending ? `${st.pending.tier === "burst" ? "爆发进行中" : "宣泄进行中"} · ${st.pending.rounds}/${st.pending.roundsTotal || 3} 轮` : st.level ? `${st.level} · ${percent}%` : "平稳"
   const warnEl = $("now-warn")
   if (warnEl) {
     const w = String(st.warning || "")

@@ -17,7 +17,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { backupWorld, backupLog, backupSize } from "./world-backup.mjs"
 import { usageStats } from "./usage-stats.mjs"
 import { appendCommand, waitAck } from "./control-queue.mjs"
-import { buildPadSeries, decayPadState, emotionLabelText, normalizePadState, padEmotion, padTriggerIntensity, padWarning, PAD_EMOTION_LABELS, PAD_FAST_HALF_LIFE_MS, PAD_SLOW_COUPLING, PAD_SLOW_HALF_LIFE_MS } from "./pad-state.mjs"
+import { buildPadSeries, decayPadState, emotionLabelText, normalizePadState, padEmotion, padTriggerIntensity, padWarning, pendingReleaseLabel, PAD_EMOTION_LABELS, PAD_FAST_HALF_LIFE_MS, PAD_RELEASE_ROUNDS, PAD_SLOW_COUPLING, PAD_SLOW_HALF_LIFE_MS } from "./pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = process.env.LIFE_WORLD_ROOT || join(homedir(), ".local/share/life-world")
@@ -137,15 +137,25 @@ function emotionSnapshot(now = Date.now()) {
   const st = decayPadState(rawState, now)
   const e = padEmotion(st.fast)
   const bg = padEmotion(st.slow)
-  const warn = padWarning(st, now)
-  const base = emotionLabelText(e)
+  const pendingLabel = pendingReleaseLabel(st.pendingRelease)
+  const warn = st.pendingRelease ? "" : padWarning(st, now)
+  const base = pendingLabel || emotionLabelText(e)
+  const pending = st.pendingRelease
+    ? {
+        tier: st.pendingRelease.tier,
+        rounds: st.pendingRelease.rounds,
+        roundsTotal: PAD_RELEASE_ROUNDS,
+        calledAt: st.pendingRelease.calledAt,
+      }
+    : null
   return {
     mood: warn ? `${base} · ${warn}` : base,
     state: {
-      label: e.label, level: e.level, percent: e.percent,
+      label: pendingLabel || e.label, level: st.pendingRelease ? "" : e.level, percent: e.percent,
       intensity: Number(Number(e.intensity || 0).toFixed(4)),
       triggerPercent: Math.round(padTriggerIntensity(st.fast) * 100),
       warning: warn,
+      pending,
       pad: { p: st.fast.p, a: st.fast.a, d: st.fast.d },
       fast: { p: st.fast.p, a: st.fast.a, d: st.fast.d },
       slow: { p: st.slow.p, a: st.slow.a, d: st.slow.d },
