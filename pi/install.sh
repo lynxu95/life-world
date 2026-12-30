@@ -138,6 +138,16 @@ ensure_world() {
     exit 1
   fi
   cp "$SRC"/bin/control-queue.mjs "$ROOT/bin/control-queue.mjs" 2>/dev/null || true
+  if [ ! -f "$SRC/bin/reply-format.mjs" ]; then
+    echo "✗ 缺少 reply-format.mjs 源文件 —— QQ 桥接/结构化回复解析起不来，安装中止" >&2
+    exit 1
+  fi
+  cp "$SRC"/bin/reply-format.mjs "$ROOT/bin/reply-format.mjs"
+  if [ ! -f "$SRC/bin/pad-state.mjs" ]; then
+    echo "✗ 缺少 pad-state.mjs 源文件 —— 情绪状态算不出来，安装中止" >&2
+    exit 1
+  fi
+  cp "$SRC"/bin/pad-state.mjs "$ROOT/bin/pad-state.mjs"
   cp "$SRC"/bin/lwboard.mjs "$ROOT/bin/lwboard.mjs" 2>/dev/null || true
   cp "$SRC"/bin/board.html "$ROOT/bin/board.html" 2>/dev/null || true
   cp "$SRC"/bin/nebula.jpg "$ROOT/bin/nebula.jpg" 2>/dev/null || true

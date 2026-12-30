@@ -43,7 +43,7 @@
 | 翻更早的事 | 「还记得上个月那件事吗」→ `memory_search` / `memory_day` / `memory_timeline` |
 | 安排今天 / 提醒 | 「你打算做什么」「X 点提醒我」→ `plan_next`；想每隔几分钟回来看 → `heartbeat`；要「一直陪着」→ `heartbeat({ continuous: true })`（很费 token，需明确确认） |
 | 看它在忙什么 | `check_alarm` |
-| 写日记 / 记心情 | 每天回顾写 `diary/`；心情用 `mood` 工具（list / set / new），`identity/心情.md` 自动生成展示 |
+| 写日记 / 情绪 | 每天回顾写 `diary/`；情绪由 PAD 状态与 `mood` 工具（status / release）维护，聊天回复按结构化 `<inner>/<reply>` 输出，`identity/心情.md` 自动展示 |
 | 技能 | `skills/own`（自制）/ `skills/downloaded`（下载）；`skill_list` / `skill_read` / `skill_run` / `skill_toggle` |
 | MCP | `~/.pi/agent/mcp.json` 配的 MCP 在 qq/群、home、子代理和 cli 终端可用（默认 codemode/tool-search 懒加载；`direct` 会多等约 10 秒）；api 网关不加载 |
 | 看板 | 会话 / 模型 / 日程 / 用量 / 记忆星图 / 日记 / 日志 / 快照 |
@@ -134,7 +134,7 @@ perceive({ path: "tmp/xxx.mp4", question: "这段视频讲了什么" })
 ~/.local/share/life-world/bin/lwctl board status
 ```
 
-- 页面：概览（她此刻·当前心情 / 会话与子代理 / 今日 / 用量 / 事件 / 模型 / 快捷操作 / 健康）、日程（时间线 / 心跳 / 日志）、记忆（星图 / 印象墙 / 检索 + 系统提示词编辑 / 日记单独一行）、扩展功能（抽屉 / 心跳关怀 / Home Assistant / 网关 / 余波 / 化形）；深浅双主题、星尘/聚光/入场动效（`prefers-reduced-motion` 自动降级）与手机底部导航。
+- 页面：概览（她此刻·当前情绪 / 会话与子代理 / 今日 / 用量 / 事件 / 模型 / 快捷操作 / 健康）、日程（时间线 / 心跳 / 日志）、记忆（星图 / 印象墙 / 检索 + 系统提示词编辑 / 日记单独一行）、扩展功能（抽屉 / 心跳关怀 / Home Assistant / 网关 / 余波 / 化形）；深浅双主题、星尘/聚光/入场动效（`prefers-reduced-motion` 自动降级）与手机底部导航。
 - 默认只绑本机；改 `0.0.0.0` 后局域网内可访问。
 - 监听地址 / 端口写在 `life-world.json` 的 `board` 段，环境变量 `LW_BOARD_HOST` / `LW_BOARD_PORT` 优先级更高。
 
@@ -189,7 +189,9 @@ lwctl usage [天数]            # token / 费用 / 切换次数
 lwctl restart [qq|home|gateway|all]  # 重启常驻窗口
 lwctl start                  # 起全部常驻（看板 + tmux 里的 qq / home，按平台挑脚本）
 lwctl stop                   # 停全部常驻
-lwctl update [--no-restart]  # 拉代码 + 重装脚本/提示词；数据/配置不动
+lwctl branches                # 列可切换的 pi 分支（过滤非 pi/旧分支）
+lwctl check-update --branch <分支>  # 检查目标分支（含是否需要切换分支）
+lwctl update [--no-restart] [--branch <分支>]  # 拉代码（可切换/回退分支）+ 重装脚本/提示词；数据/配置不动
 ```
 
 常见问题：

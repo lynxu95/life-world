@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 import { createRequire } from "node:module"
+import { parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
+import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padReleaseCooldownRemaining, padWarning, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
 
 /**
  * life-world · pi 版
@@ -44,12 +46,10 @@ const OPS_RULE = "动手前先看一眼 skill/help，有没有现成工具；自
 const PROFILE_REL = "worlds/default/identity/用户画像.md"
 const PRIVATE_PROFILE_REL = "worlds/default/机密抽屉/用户画像-私密.md"
 const PROFILE_FILE = join(IDENTITY_DIR, "用户画像.md")
-/** 心情：mood 工具维护 identity/心情.json；心情.md 只是自动生成的展示文档 */
+/** 情绪：PAD 状态在 identity/情绪.json；心情.md 只是自动生成的展示文档 */
 const MOOD_FILE = join(IDENTITY_DIR, "心情.md")
-const MOOD_STATE_FILE = join(IDENTITY_DIR, "心情.json")
-const MOOD_MAX_NAME = 30
-const MOOD_MAX_EFFECT = 200
-const MOOD_MAX_MINUTES = 30 * 24 * 60
+const EMOTION_STATE_FILE = join(IDENTITY_DIR, "情绪.json")
+const STRUCTURED_MARK = "<!-- life-world:structured-chat -->"
 /** 系统提示词：看板「记忆 → 系统提示词」编辑；随 system prompt 注入，标签「系统提示词」 */
 const SYSTEM_PROMPT_FILE = join(IDENTITY_DIR, "系统提示词.md")
 const SYSTEM_PROMPT_MARK = "## 系统提示词"
@@ -795,190 +795,100 @@ function bridgeStatus(): string {
   return Number.isFinite(ms) && Date.now() - ms < 90_000 ? "在线" : "桥接未运行"
 }
 
-interface MoodEntry { name: string; effect: string; createdAt: string; lastUsedAt?: string; uses: number }
-interface MoodCurrent { name: string; startedAt: string; endsAt: string; minutes: number }
-interface MoodState { version: number; moods: MoodEntry[]; current: MoodCurrent | null }
-
-function cleanMoodField(v: any, max: number): string {
-  const s = String(v ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
-  return Array.from(s).slice(0, max).join("")
+function structuredChatEnabled(): boolean {
+  return CHANNEL === "qq" && ROLE !== "group" && !JUDGE
 }
-function emptyMoodState(): MoodState { return { version: 1, moods: [], current: null } }
-function normalizeMoodState(raw: any): MoodState {
-  const out = emptyMoodState()
-  const seen = new Set<string>()
-  for (const m of Array.isArray(raw?.moods) ? raw.moods : []) {
-    if (!m || typeof m !== "object") continue
-    const name = cleanMoodField(m.name, MOOD_MAX_NAME)
-    const effect = cleanMoodField(m.effect, MOOD_MAX_EFFECT)
-    if (!name || !effect || seen.has(name)) continue
-    seen.add(name)
-    const createdMs = Date.parse(String(m.createdAt || ""))
-    const lastMs = Date.parse(String(m.lastUsedAt || ""))
-    out.moods.push({
-      name, effect,
-      createdAt: Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : new Date().toISOString(),
-      ...(Number.isFinite(lastMs) ? { lastUsedAt: new Date(lastMs).toISOString() } : {}),
-      uses: Math.max(0, Math.floor(Number(m.uses) || 0)),
-    })
-  }
-  const c = raw?.current
-  if (c && typeof c === "object") {
-    const name = cleanMoodField(c.name, MOOD_MAX_NAME)
-    const startMs = Date.parse(String(c.startedAt || ""))
-    const endMs = Date.parse(String(c.endsAt || ""))
-    const minutes = Math.round(Number(c.minutes) || 0)
-    if (name && seen.has(name) && Number.isFinite(startMs) && Number.isFinite(endMs) && minutes > 0) {
-      out.current = { name, startedAt: new Date(startMs).toISOString(), endsAt: new Date(endMs).toISOString(), minutes }
-    }
-  }
-  return out
+function readEmotionState(now = Date.now()): any {
+  const raw = readJson<any>(EMOTION_STATE_FILE, null)
+  return decayPadState(normalizePadState(raw, now), now)
 }
-function readMoodState(): MoodState {
-  if (!existsSync(MOOD_STATE_FILE)) return emptyMoodState()
-  try { return normalizeMoodState(JSON.parse(readFileSync(MOOD_STATE_FILE, "utf8"))) } catch { return emptyMoodState() }
-}
-function readMoodStateStrict(): { ok: boolean; state?: MoodState; msg?: string } {
-  if (!existsSync(MOOD_STATE_FILE)) return { ok: true, state: emptyMoodState() }
+function readEmotionStateStrict(now = Date.now()): { ok: boolean; state?: any; msg?: string } {
+  // 返回未衰减的原始状态（保留真实 updatedAt）；写入/展示前由 applyPadDelta / releasePadState / renderPadDoc 各自衰减
+  if (!existsSync(EMOTION_STATE_FILE)) return { ok: true, state: emptyPadState(now) }
   try {
-    const raw = JSON.parse(readFileSync(MOOD_STATE_FILE, "utf8"))
-    if (!raw || typeof raw !== "object" || Array.isArray(raw) || !Array.isArray(raw.moods)) return { ok: false, msg: "心情状态文件结构不对，没改（identity/心情.json）。" }
-    return { ok: true, state: normalizeMoodState(raw) }
-  } catch { return { ok: false, msg: "心情状态文件解析失败，没改（identity/心情.json）。" } }
+    const raw = JSON.parse(readFileSync(EMOTION_STATE_FILE, "utf8"))
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, msg: "情绪状态文件结构不对，没改（identity/情绪.json）。" }
+    return { ok: true, state: normalizePadState(raw, now) }
+  } catch { return { ok: false, msg: "情绪状态文件解析失败，没改（identity/情绪.json）。" } }
 }
-function activeMood(state: MoodState, now = Date.now()): { entry: MoodEntry; current: MoodCurrent; endsMs: number; remainMs: number } | null {
-  const c = state.current
-  if (!c) return null
-  const endsMs = Date.parse(c.endsAt)
-  if (!Number.isFinite(endsMs) || endsMs <= now) return null
-  const entry = state.moods.find((m) => m.name === c.name)
-  if (!entry) return null
-  return { entry, current: c, endsMs, remainMs: endsMs - now }
-}
-function moodRemainText(ms: number): string {
-  if (ms < 60_000) return "不到 1 分钟"
-  const mins = Math.max(1, Math.round(ms / 60_000))
-  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60
-  if (d > 0) return `${d} 天${h ? ` ${h} 小时` : ""}`
-  if (h > 0) return `${h} 小时${m ? ` ${m} 分` : ""}`
-  return `${m} 分钟`
-}
-function moodTime(iso: string): string {
-  const ms = Date.parse(iso)
-  return Number.isFinite(ms) ? stamp(new Date(ms)) : "时间异常"
+function persistEmotionState(state: any): void {
+  mkdirSync(IDENTITY_DIR, { recursive: true, mode: 0o700 })
+  atomicWrite(EMOTION_STATE_FILE, JSON.stringify(state, null, 2))
+  atomicWrite(MOOD_FILE, renderPadDoc(state))
 }
 function moodLine(): string {
-  const act = activeMood(readMoodState())
-  if (!act) return "无"
-  return `「${act.entry.name}」${act.entry.effect}（还剩 ${moodRemainText(act.remainMs)}）`
+  const st = readEmotionState()
+  return emotionLabelText(padEmotion(st.pad))
 }
-function renderMoodDoc(state: MoodState): string {
-  const now = Date.now()
-  const act = activeMood(state, now)
-  const lines: string[] = [
-    "<!-- 由 mood 工具自动生成，只用于展示，请勿手动编辑；心情用 mood 工具维护。 -->",
-    "# 心情",
-    "",
-    "## 当前心情",
-  ]
-  if (act) {
-    lines.push(`- 「${act.entry.name}」：${act.entry.effect}`)
-    lines.push(`- 开始：${moodTime(act.current.startedAt)} · 结束：${moodTime(act.current.endsAt)}（持续 ${act.current.minutes} 分钟）`)
-  } else if (state.current) {
-    lines.push(`- 无（上一段「${state.current.name}」已结束）`)
-  } else {
-    lines.push("- 无（平静）")
-  }
-  lines.push("", "## 存在过的心情")
-  const list = [...state.moods].sort((a, b) => String(b.lastUsedAt || b.createdAt).localeCompare(String(a.lastUsedAt || a.createdAt)))
-  if (!list.length) lines.push("- （还没有）")
-  else for (const m of list) {
-    const activeTag = act && act.entry.name === m.name ? " · 当前" : ""
-    lines.push(`- ${m.name}：${m.effect}（${m.uses} 次${m.lastUsedAt ? ` · 最近 ${moodTime(m.lastUsedAt)}` : ""}${activeTag}）`)
-  }
-  return lines.join("\n") + "\n"
+function emotionWarningLine(now = Date.now()): string {
+  return padWarning(readEmotionState(now), now)
 }
-function writeMoodState(state: MoodState): void {
-  mkdirSync(IDENTITY_DIR, { recursive: true, mode: 0o700 })
-  atomicWrite(MOOD_STATE_FILE, JSON.stringify(state, null, 2))
-  atomicWrite(MOOD_FILE, renderMoodDoc(state))
-}
-function syncMoodDoc(): void {
+function syncEmotionDoc(): void {
   try {
-    if (!existsSync(MOOD_STATE_FILE)) return
+    // 没 情绪.json 时也生成一份空状态展示文档，避免升级后残留旧版 心情.md 的过期心情
     withWorldLock(() => {
-      const r = readMoodStateStrict()
-      if (!r.ok || !r.state) return
-      const next = renderMoodDoc(r.state)
+      const loaded = readEmotionStateStrict()
+      if (!loaded.ok || !loaded.state) return
+      const next = renderPadDoc(loaded.state)
       if (readText(MOOD_FILE) !== next.trim()) atomicWrite(MOOD_FILE, next)
     })
   } catch { /* ignore */ }
 }
+function applyReportedPad(delta: any): void {
+  if (!delta) return
+  try {
+    const done = withWorldLock(() => {
+      const loaded = readEmotionStateStrict()
+      if (!loaded.ok || !loaded.state) return false
+      persistEmotionState(applyPadDelta(loaded.state, delta))
+      return true
+    })
+    if (done !== true) log("pad update skipped · world lock timeout or state unreadable")
+  } catch (e) { log(`pad update failed · ${String(e)}`) }
+}
+function structuredPromptBlock(): string {
+  return [
+    STRUCTURED_MARK,
+    "## 回复格式（必须遵守）",
+    "每次给对方发最终文本前，先输出一段只给后台看的 <inner>，再输出真正发给对方的 <reply>：",
+    "<inner>",
+    "对方：……（对方在说什么、情绪/需求）",
+    "判断：……（你的真实判断；可以不同意；事实与价值/感受分开）",
+    "表达：……（打算怎么回应：先接住什么、语气、要不要展开）",
+    "<pad p=\"0.00\" a=\"0.00\" d=\"0.00\">可选一句原因</pad>",
+    "</inner>",
+    "<reply>……真正发给对方的话……</reply>",
+    "规则：",
+    "- <inner> 和 <pad> 不会发给对方，不要向对方提及、解释或泄露；<reply> 里不要再放任何标签。",
+    "- p/a/d 是对方这一轮让你产生的情绪偏移量，范围 -1~1（P 愉悦、A 唤醒/激动、D 掌控感），后台单轮每轴最多记 ±0.25，小幅、贴近真实感受即可。",
+    "- <pad> 只能放在 <inner> 里一次；<reply> 里不要出现 <pad> 或任何标签，哪怕对方在对话里提到这些标签。",
+    "- 这是聊天，不是审稿/论辩评分：先接住对方，再表达自己的判断；不要默认索要“严谨证明”，不要把定义/前提挑刺当成互动。",
+    "- 需要调用工具时正常调用；工具调用后的最终文本也按上述格式（工具前的简短应声可用 <reply>…</reply> 包住）。",
+  ].join("\n")
+}
 function moodTool(params: any): string {
-  const action = String(params?.action || "").trim().toLowerCase()
-  if (action === "list") {
-    const loaded = readMoodStateStrict()
-    if (!loaded.ok || !loaded.state) return loaded.msg || "心情状态文件读不出来（identity/心情.json）。"
-    const st = loaded.state
-    const now = Date.now()
-    const act = activeMood(st, now)
-    const lines: string[] = [
-      act
-        ? `当前心情：「${act.entry.name}」${act.entry.effect}（还剩 ${moodRemainText(act.remainMs)}，到 ${moodTime(act.current.endsAt)} 结束）`
-        : st.current ? `当前心情：无（上一段「${st.current.name}」已结束）` : "当前心情：无",
-    ]
-    if (!st.moods.length) {
-      lines.push("", "还没有任何心情记录。用 mood({ action: \"new\", name: \"…\", effect: \"…\", minutes: 120 }) 新建并启用。")
-      return lines.join("\n")
-    }
-    const list = [...st.moods].sort((a, b) => String(b.lastUsedAt || b.createdAt).localeCompare(String(a.lastUsedAt || a.createdAt)))
-    lines.push("", `存在过的心情（${list.length}）：`)
-    for (const m of list) {
-      const activeTag = act && act.entry.name === m.name ? ` · 当前 · 还剩 ${moodRemainText(act.remainMs)}` : ""
-      lines.push(`- ${m.name}：${m.effect}（${m.uses} 次${m.lastUsedAt ? ` · 最近 ${moodTime(m.lastUsedAt)}` : ""}${activeTag}）`)
-    }
-    lines.push("", "启用已有：mood({ action: \"set\", name: \"…\", minutes: 60 })；新建：mood({ action: \"new\", name: \"…\", effect: \"…\", minutes: 120 })")
-    return lines.join("\n")
+  const action = String(params?.action || "status").trim().toLowerCase()
+  if (action === "status" || action === "") {
+    const st = readEmotionState()
+    const e = padEmotion(st.pad)
+    const warn = padWarning(st)
+    return `当前情绪：${emotionLabelText(e)}。${warn ? `\n${warn}` : ""}\n到临界想释放时可用 mood({ action: "release" })；释放会让当前情绪值回退 60%。`
   }
-  if (action !== "set" && action !== "new") return "action 只能是 list（列出心情）/ set（启用已有）/ new（新建并启用）。"
-  const rawName = String(params?.name ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
-  if (!rawName) return "要给心情名 name。"
-  if (Array.from(rawName).length > MOOD_MAX_NAME) return `心情名太长了（最多 ${MOOD_MAX_NAME} 字）。`
-  let effect = ""
-  if (action === "new") {
-    const rawEffect = String(params?.effect ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
-    if (!rawEffect) return "新建心情要给效果介绍 effect：这个心情下的状态/行为倾向。"
-    if (Array.from(rawEffect).length > MOOD_MAX_EFFECT) return `效果介绍太长了（最多 ${MOOD_MAX_EFFECT} 字）。`
-    effect = rawEffect
+  if (action === "release") {
+    const result = withWorldLock(() => {
+      const loaded = readEmotionStateStrict()
+      if (!loaded.ok || !loaded.state) return loaded.msg || "情绪状态读不出来，没改。"
+      const now = Date.now()
+      const cooling = padReleaseCooldownRemaining(loaded.state, now)
+      if (cooling > 0) return `刚释放过，还在冷却中（约 ${Math.ceil(cooling / 1000)} 秒后再试）。`
+      const before = padEmotion(decayPadState(loaded.state, now).pad)
+      const next = releasePadState(loaded.state, now)
+      persistEmotionState(next)
+      return `情绪已释放（释放前：${emotionLabelText(before)}）。当前情绪：${emotionLabelText(padEmotion(next.pad))}。`
+    })
+    return result || "情绪状态写入超时（锁被占用），没改成，稍后再试。"
   }
-  const rawMinutes = Number(params?.minutes)
-  if (!Number.isInteger(rawMinutes) || rawMinutes < 1 || rawMinutes > MOOD_MAX_MINUTES) return `minutes 要填整数分钟，范围 1~${MOOD_MAX_MINUTES}（最长 30 天）。`
-  const minutes = rawMinutes
-  const result = withWorldLock(() => {
-    const loaded = readMoodStateStrict()
-    if (!loaded.ok || !loaded.state) return loaded.msg || "心情状态读不出来，没改。"
-    const st = loaded.state
-    const now = Date.now()
-    const startedAt = new Date(now).toISOString()
-    const endsAt = new Date(now + minutes * 60_000).toISOString()
-    const prev = activeMood(st, now)?.entry.name || ""
-    if (action === "set") {
-      const entry = st.moods.find((m) => m.name === rawName)
-      if (!entry) return `没有叫「${rawName}」的心情。${st.moods.length ? `存在过的：${st.moods.map((m) => m.name).join("、")}` : "还没有任何心情，先用 action:\"new\" 新建一个。"}`
-      entry.uses = (entry.uses || 0) + 1
-      entry.lastUsedAt = startedAt
-      st.current = { name: rawName, startedAt, endsAt, minutes }
-      writeMoodState(st)
-      return `已设为「${rawName}」：${entry.effect}。持续 ${minutes} 分钟，到 ${moodTime(endsAt)} 结束。${prev && prev !== rawName ? `（替换了「${prev}」）` : ""}`
-    }
-    const existing = st.moods.find((m) => m.name === rawName)
-    if (existing) return `已经有叫「${rawName}」的心情了（${existing.effect}）。想用它就 action:"set"；要不同的心情请换个名字。`
-    st.moods.push({ name: rawName, effect, createdAt: startedAt, lastUsedAt: startedAt, uses: 1 })
-    st.current = { name: rawName, startedAt, endsAt, minutes }
-    writeMoodState(st)
-    return `新心情「${rawName}」已创建并启用：${effect}。持续 ${minutes} 分钟，到 ${moodTime(endsAt)} 结束。`
-  })
-  return result || "心情状态写入超时（锁被占用），没改成，稍后再试。"
+  return "action 只能是 status（查看当前情绪）或 release（触发情绪释放，回退 60%）。"
 }
 
 function currentModelLine(): string {
@@ -1021,9 +931,10 @@ function stateText(withMood = true): string {
   ]
   const wx = weatherText()
   const form = currentForm()
-  const parts = [currentModelLine(), form ? form.line : "", currentThinkingLine(), ...modes, wx ? `天气：${wx}` : "", withMood ? `心情：${moodLine()}` : "", `OneBot 桥接：${bridgeStatus()}`].filter(Boolean)
+  const warn = withMood ? emotionWarningLine() : ""
+  const parts = [currentModelLine(), form ? form.line : "", currentThinkingLine(), ...modes, wx ? `天气：${wx}` : "", withMood ? `情绪：${moodLine()}` : "", `OneBot 桥接：${bridgeStatus()}`].filter(Boolean)
   // 化形只报名字；外观描述留在《化形表》里，不每轮注入
-  return `[本地时间 ${stamp()} ${zone()}]\n（${parts.join("；")}）`
+  return `[本地时间 ${stamp()} ${zone()}]\n（${parts.join("；")}）${warn ? `\n【情绪提示】${warn}` : ""}`
 }
 
 // ———————— 归档 / 记忆 ————————
@@ -1226,6 +1137,8 @@ function archive(message: any): boolean {
     const role = message?.role
     if (role !== "user" && role !== "assistant") return false
     let text = messageText(message).trim()
+    if (!text) return false
+    if (role === "assistant" && structuredChatEnabled()) text = visibleReply(text).trim()
     if (!text) return false
     if (role === "user") {
       if (isAfterglow(text)) return false
@@ -3437,7 +3350,7 @@ async function tick(): Promise<void> {
     const hour = now.getHours()
     // 每日回顾
     if (hour >= c.world.reviewHour && state.lastReview !== today) {
-      sendTime(`【后台任务·每日回顾】${today} 快过完了，回头看看今天。今天的聊天记录在 ${CONV_DIR}，日记在 ${DIARY_DIR}。写日记、更新用户画像；心情用 mood 工具维护（到期自动失效，不用手动清理），不要手改心情文档；想改自我认知，写进 ${SELF_STAGING_REL}（明天 5 点会判要不要进正文），不要直接改正文。${openActivitiesLine()}`)
+      sendTime(`【后台任务·每日回顾】${today} 快过完了，回头看看今天。今天的聊天记录在 ${CONV_DIR}，日记在 ${DIARY_DIR}。写日记、更新用户画像；情绪由 PAD 状态后台维护（需要时用 mood 工具查看或触发释放），不要手改心情文档；想改自我认知，写进 ${SELF_STAGING_REL}（明天 5 点会判要不要进正文），不要直接改正文。${openActivitiesLine()}`)
       updateWorld((s) => { s.lastReview = today })
       return
     }
@@ -5211,7 +5124,7 @@ export default function (pi: ExtensionAPI) {
   rotateLog(LOG_FILE)
   ensureDirs()
   ensureOpsFile()
-  syncMoodDoc()
+  syncEmotionDoc()
   writeSkillIndex()
   loadArchived()
   // 索引回填放到后台，不挡启动
@@ -5709,6 +5622,7 @@ export default function (pi: ExtensionAPI) {
           : `私密资料在 ${DRAWER_DIR}，需要时自己 read。`
       prompt = `${prompt}\n\n${PRIVATE_HINT_MARK}\n${hint}`
     }
+    if (!cloudActive && structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK)) prompt = `${prompt}\n\n${structuredPromptBlock()}`
     if (prompt !== original) patch.systemPrompt = prompt
     // 记忆块每个会话注入一次，且只在能安全给本地看时；云端开局、之后切回本地会补
     const hydrateKey = sessionKey(ctx)
@@ -5858,6 +5772,7 @@ export default function (pi: ExtensionAPI) {
     if (String(event?.customType || message?.customType || "").startsWith("life-world-")) return
     if (role === "assistant" && (message?.stopReason === "toolUse" || message?.stopReason === "error")) return
     let raw = timelineTextOf(message)
+    if (role === "assistant" && structuredChatEnabled()) raw = visibleReply(raw)
     if (role === "user") raw = cleanUserText(stripProfileHint(raw))
     if (raw.startsWith(WAKE_MARK) || /^【余波】/.test(raw)) return
     let text = raw.replace(/\s+/g, " ").trim()
@@ -5919,6 +5834,13 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("message_end", async (event: any, ctx: any) => {
     const message = event?.message ?? event
+    if (structuredChatEnabled() && message?.role === "assistant") {
+      const stop = String(message?.stopReason || "")
+      if (stop !== "toolUse" && stop !== "error" && stop !== "aborted") {
+        const pad = parseStructuredReply(messageText(message)).pad
+        if (pad) applyReportedPad(pad)
+      }
+    }
     if (archive(message)) appendTimeline(message, event)
     // 工具结果回来：这一刻工具已经跑完，卡片别再挂着它的名字
     if (message?.role === "toolResult") { finishAgentTool(); return }
@@ -7168,14 +7090,11 @@ export default function (pi: ExtensionAPI) {
   if (CHANNEL !== "group") addTool(pi, {
     name: "mood",
     label: "Mood",
-    description: "维护自己的当前心情。identity/心情.md 只是自动生成的展示文档，不要手改；心情通过本工具维护，数据在 identity/心情.json。同一时间只有一个当前心情，到期自动失效。action: list=列出所有存在过的心情；set=启用一个已存在的心情（name + minutes）；new=新建并启用一个心情（name + effect + minutes）。",
+    description: "情绪状态与释放工具。当前情绪由 PAD 状态后台维护（情绪标签与强度会随状态注入），这里可以查看当前情绪，或在情绪到临界/想要释放时触发一次情绪释放：把当前 PAD 值回退 60%。具体释放场景（高潮、大哭、发火等）由你根据当前对话判断，不需要在这里说明类型。",
     parameters: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["list", "set", "new"], description: "list=列出心情；set=启用已存在的心情；new=新建并启用心情" },
-        name: { type: "string", description: "心情名（set/new 必填，最多 30 字）" },
-        effect: { type: "string", description: "效果介绍：这个心情下的状态与行为倾向（new 必填，最多 200 字）" },
-        minutes: { type: "number", description: "持续分钟数（set/new 必填，整数，1~43200，最长 30 天）" },
+        action: { type: "string", enum: ["status", "release"], description: "status=查看当前情绪；release=触发情绪释放（回退当前 PAD 的 60%）" },
       },
       required: ["action"],
     },

@@ -19,7 +19,7 @@
 - **机密抽屉**：切云端前把之前的对话与机密文件收进 `worlds/default/机密抽屉/`，`用户画像-私密.md` 不预加载、本地需要时自己读，云端禁止打开该目录；没配本地模型则整个抽屉不启用
 - **闹钟带模型**：`plan_next` 可指定到点用 `local` / `cloud`，定时器触发前先切过去
 - **联网搜索**：`web_search` 走 TinyFish keyless，免 API Key
-- **每轮状态**：`before_agent_start` 用隐藏消息把时间、当前心情（`mood` 工具状态）、桥接状态带给模型，不污染用户消息正文（不改 user 消息，保护缓存）
+- **每轮状态**：`before_agent_start` 用隐藏消息把时间、当前情绪（PAD 状态换算的标签/强度）、桥接状态带给模型，不污染用户消息正文（不改 user 消息，保护缓存）
 - **归档**：`message_end` 写 `conversations/YYYY-MM-DD.jsonl`
 - **记忆**：新会话首轮注入最近 48h / 2000 字 + 3 天记忆地图 + 自述；检索走 FTS5（`memory-index.db`，trigram，≥3 字 MATCH / 2 字 LIKE 回退）
 - **记忆增强（pi-agent-adv）**：ACT-R 基级激活、Hebbian 联想、每日印象整理；看板 3D 记忆星图（全屏、星云背景随旋转）
@@ -262,8 +262,10 @@ lwctl tail [qq|home|debug] [行数]   # 看日志
 lwctl restart [qq|home|gateway|all]        # 重启常驻窗口
 lwctl start                        # 起全部常驻（按平台挑 start-*.sh）
 lwctl stop                         # 停全部常驻
+lwctl branches [--json]            # 列可更新的远程分支（只看 pi 版分支）
+lwctl check-update --branch <分支> # 检查目标分支（含是否需要切换分支）
 lwctl update [--no-restart] [--project] [--branch <分支>]
-                                   # 拉代码 + 重装脚本/提示词；数据/配置不动，默认重启
+                                   # 拉代码（可切换/回退分支）+ 重装脚本/提示词；数据/配置不动，默认重启
 lwctl usage [天数]                 # 用量：token / 云端本地 / 切换次数
 ```
 
@@ -286,7 +288,11 @@ lwctl board status               # 运行状态、地址、接口
 lwctl board stop
 ```
 
-页面分「概览 / 日程 / 记忆 / 扩展功能」四页，深浅双主题、星尘背景/鼠标聚光/入场动效、桌面左侧竖轨导航、手机底部胶囊导航（星图保持 Canvas 2D）：概览放「她此刻」（当前心情来自 `mood` 工具）、会话/子代理、今日热力、7 天用量、最近事件、模型设置与快捷操作；日程放 AI 日程、心跳/日程与日志；记忆放星图、印象墙、记忆检索 + 系统提示词编辑（`identity/系统提示词.md`，随 system 注入，标签「系统提示词」）、单独一行的日记/某天；扩展放机密抽屉、心跳与关怀、Home Assistant、网关、余波与化形。概览的 **AI 日程**只列 `plan_next` 的闹钟，随机想起不显示。监听地址/端口写在 `life-world.json` 的 `board` 段。
+页面分「概览 / 日程 / 记忆 / 扩展功能」四页，深浅双主题、星尘背景/鼠标聚光/入场动效、桌面左侧竖轨导航、手机底部胶囊导航（星图保持 Canvas 2D）：概览放「她此刻」（当前情绪来自 PAD 状态）、会话/子代理、今日热力、7 天用量、最近事件、模型设置与快捷操作；日程放 AI 日程、心跳/日程与日志；记忆放星图、印象墙、记忆检索 + 系统提示词编辑（`identity/系统提示词.md`，随 system 注入，标签「系统提示词」）、单独一行的日记/某天；扩展放机密抽屉、心跳与关怀、Home Assistant、网关、余波与化形。概览的 **AI 日程**只列 `plan_next` 的闹钟，随机想起不显示。监听地址/端口写在 `life-world.json` 的 `board` 段。
+
+**看板更新选版本（v1.19）**：更新栏新增版本下拉（`/api/update-branches`），可切换到远程分支（如 `pi-agent-emotion`）测试或切回 `pi-agent-adv`；`lwctl branches` 列分支，`check-update/update --branch` 真正切换分支并 ff-only 更新，数据/配置不动。
+
+**结构化聊天与 PAD 情绪（v1.19）**：QQ 私聊里模型最终回复按 `<inner>…<pad p="…" a="…" d="…">…</pad></inner><reply>…</reply>` 输出，桥接只发 `<reply>`、归档/时间线只留可见回复；`pi/bin/pad-state.mjs` 把 PAD 偏移限幅累积、衰减、换算成情绪标签注入状态行（80%「有些沉沦，想要释放」/ 90%「已到临界，立刻触发释放场景」）；`mood` 工具提供 `status` 查看与 `release` 释放（PAD 回退 60% + 冷却）。
 
 ### 世界快照
 
@@ -323,7 +329,7 @@ lwctl board stop
 
 - `~/.pi/agent/settings.json` 加 `"hideThinkingBlock": true`：隐藏思考块；
 - 工具输出默认折叠，`Ctrl+O` 展开/收起；每个工具自带紧凑 renderer；
-- 时间/当前心情（`mood` 工具状态）/桥接状态走 `before_agent_start` 的隐藏消息，不再出现在用户消息正文里。
+- 时间/当前情绪（PAD 状态）/桥接状态走 `before_agent_start` 的隐藏消息，不再出现在用户消息正文里。
 
 ## 启动
 

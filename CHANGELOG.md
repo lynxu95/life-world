@@ -15,6 +15,21 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.19.0] - 2026-12-30
+
+### 新增
+
+- **单次请求结构化聊天（第一版先启用 QQ 私聊）**：模型最终回复输出 `<inner>`（对方/判断/表达 + `<pad p="…" a="…" d="…">` 情绪偏移）和 `<reply>`；QQ 桥接只发送 `<reply>`，归档/时间线也只保留可见回复，`inner`/`pad` 隐藏；系统提示加入“聊天不是审稿/论辩评分，先接住再表达判断，不默认索要严谨证明”的约束。
+- **PAD 情绪状态与情绪释放**：新增 `pi/bin/pad-state.mjs`，负责 PAD 偏移限幅累积、30 分钟半衰期衰减、情绪标签/强度换算；80% 注入「有些沉沦，想要释放」，90% 注入「已到临界，立刻触发释放场景」（释放方式交由模型按语境自行判断）。状态存 `identity/情绪.json`，`identity/心情.md` 自动生成展示；看板「她此刻」显示情绪标签/强度/提示。
+- **`mood` 工具改造为情绪查看/释放工具**：`mood({ action: "status" })` 查看当前情绪，`mood({ action: "release" })` 触发释放（当前 PAD 各轴回退 60%，带短冷却）。旧的具名心情 list/set/new 退役。
+
+### 变更
+
+- 新增 `pi/bin/reply-format.mjs`（`<inner>/<reply>/<pad>` 解析）；`qq-bridge.mjs`、扩展归档/时间线改用可见回复；`lwboard.mjs` 概览改读 PAD 状态；`install.sh` 同步复制两个新模块。
+- 模块规则、帮助手册、世界提示词、README/GUIDE/pi README 同步为 PAD 情绪 + 结构化输出说明。
+- **看板更新支持选择版本/分支**：侧栏新增版本下拉（列出可切换的 pi 分支-远端与本地 + VERSION，过滤 opencode/旧版等不能自救的分支，标记当前分支），可切换到 `pi-agent-emotion` 这类分支测试、不合格时再切回 `pi-agent-adv`；`lwctl` 新增 `branches`，`check-update`/`update` 的 `--branch` 支持真正切换分支（无未提交改动时 checkout + ff-only、失败/本地领先时回滚；detached HEAD 拒绝；fetch 带 prune），看板 `/api/update-branches`、`/api/update-check`、`/api/update-run` 接受 `branch` 并持久化已确认目标。新增 `pi/tests/update-branch.test.mjs`。
+- 审查修复：未闭合/多段截断的 `<inner>` 不泄露正文；`<pad>` 只从 `<inner>` 解析且数值夹到 -1~1；普通文本提到 `<inner>` 不误判为结构化；云端会话不注入状态行与结构化提示；负向 PAD 不触发沉沦/释放提示，文档明确只看正向峰值；`平静` 不再带轻微强度；释放冷却真正生效；`心情.md` 保留真实更新时间，无 `情绪.json` 时也同步为空状态展示；结构化空回复兜底为「……」并记日志；每日回顾提示同步为 PAD 语义。
+
 ## [1.18.25] - 2026-12-22
 
 ### 新增

@@ -28,6 +28,7 @@ import {
 import { sniffAudioExt, convertSilkToWav } from "./media-sniff.mjs"
 import { busyState } from "./busy-state.mjs"
 import { otherWindowsNote } from "./window-note.mjs"
+import { visibleReply } from "./reply-format.mjs"
 
 const HOME = homedir()
 const ROOT = process.env.LIFE_WORLD_ROOT || join(HOME, ".local/share/life-world")
@@ -583,6 +584,7 @@ class PiSession {
     this.buffer = ""
     this.running = false
     this.texts = []
+    this.emptyStructured = false
     this.waiters = []
     this.idleWaiters = []
     this.reqId = 0
@@ -652,6 +654,7 @@ class PiSession {
     this.compacting = false
     this.compactStartedAt = 0
     this.texts = []
+    this.emptyStructured = false
     // 别让 get_state 等请求挂到 30s/1.5s 超时；子进程已经没了，立即失败
     for (const p of this.pendingResponses?.values() || []) p.reject(new Error("pi exited"))
     this.pendingResponses?.clear()
@@ -709,7 +712,12 @@ class PiSession {
       if (isAssistant(m)) {
         const tool = toolCallOf(m)
         if (tool) this.currentTool = { ...tool, at: Date.now() }
-        const text = rpcTextOf(m)
+        const rawText = rpcTextOf(m)
+        const text = this.channel === "qq" ? visibleReply(rawText) : rawText
+        if (!text && this.channel === "qq" && rawText && /<\/?(?:inner|reply|pad)\b/i.test(rawText)) {
+          this.emptyStructured = true
+          log("empty structured reply from model", rawText.slice(0, 120))
+        }
         if (text) {
           if (isToolUse(m)) {
             // 她要先应一声：这句立刻发出去，不等整轮跑完
@@ -731,6 +739,7 @@ class PiSession {
       this.running = true
       this.turnStartedAt = Date.now()
       this.currentTool = null
+      this.emptyStructured = false
       // 回合一开始就落一次时间：桥接如果在长回合中途重启，启动检查不会把在途会话误判成「闲了很久」
       if (this.channel === "qq") { state.lastTurnAt = Date.now(); saveState() }
       return
@@ -744,7 +753,10 @@ class PiSession {
       this.syncSessionFile()
       const collected = this.texts.splice(0)
       // 被中断的这一轮不要半截回复（msg.aborted 是 pi 自己的信号）
-      const texts = (this.abortRequested || settledAborted(msg)) ? [] : collected
+      const aborted = this.abortRequested || settledAborted(msg)
+      if (!aborted && !collected.length && this.emptyStructured) collected.push("……")
+      this.emptyStructured = false
+      const texts = aborted ? [] : collected
       this.abortRequested = false
       const waiters = this.waiters.splice(0)
       for (const w of waiters) w.resolve(texts)
@@ -856,6 +868,7 @@ class PiSession {
     // 等待期间进程可能崩了：重新拉起再写
     if (this.closed || !this.child) this.start()
     this.texts = []
+    this.emptyStructured = false
     const wait = new Promise((resolve, reject) => {
       const timer = timeoutMs > 0 ? setTimeout(() => { reject(new Error("prompt timeout")) }, timeoutMs) : null
       this.waiters.push({
@@ -946,6 +959,7 @@ class PiSession {
       this.compactStartedAt = 0
       this.currentTool = null
       this.texts = []
+      this.emptyStructured = false
       delete state.piSessionFile
       // 新会话从零开始：清掉旧的回合时间，否则下一轮又会被判成「空闲到期」
       delete state.lastTurnAt

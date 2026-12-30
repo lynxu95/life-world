@@ -15,7 +15,7 @@
 - **家里**：`ha`（status / entities / get / call / say，没配置会提示）；
 - **天气**：`weather()` 查今天的；`weather({ city: "杭州", remember: true })` 换默认城市（出差时用）；
 - **化形（默认关，看板开启）**：`form()` 看当前化形与来源；`form({ name: "小狐狸" })` 设本地/未登记厂商时自己挑的标签（全机统一）。
-- **心情**：`mood` 列出 / 启用 / 新建心情（`action: "list" | "set" | "new"`，set/new 带 `minutes`）；心情文档自动展示，不要手改。
+- **情绪**：`mood` 查看 / 触发释放（`action: "status" | "release"`）；聊天回复按系统提示用 `<inner>/<reply>` 结构化输出，`心情.md` 自动展示不要手改。
 - **思考档位**：`thinking()` 查看；`thinking({ level: "off|low|medium|high" })` 调整（仅本地模型 + 生效会话名单；在线会拒绝；看板「会话」卡片显示实际档位，本地/在线都显示）。
 - **模型**：`switch_model` 切换与查状态；`local_protect` 本地保护（临时只用在线，游戏/做图时用）；`local_pin` 本地锁定（临时不自动切走，本地模型跑长任务时用）；`delegate` 后台派子代理（`bg_status` / `bg_output` 查，`bg_kill` 关，看板「会话」可看/关）；`consult_advisor` 一次性后台问顾问（旗舰模型、无人格，带 read/bash/edit/write + patch + memory，默认只建议，要动手 brief 写「请直接修改/执行」）；`gal_choice` 终端选项面板（只在终端里用）。
 - **后台**：`bg_run` 跑长命令（`notify: true` 跑完叫你）、`bg_status` / `bg_output` / `bg_kill`。

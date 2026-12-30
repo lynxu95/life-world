@@ -17,6 +17,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { backupWorld, backupLog, backupSize } from "./world-backup.mjs"
 import { usageStats } from "./usage-stats.mjs"
 import { appendCommand, waitAck } from "./control-queue.mjs"
+import { decayPadState, emotionLabelText, normalizePadState, padEmotion, padWarning } from "./pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = process.env.LIFE_WORLD_ROOT || join(homedir(), ".local/share/life-world")
@@ -26,7 +27,7 @@ const HA_SECRET_FILE = join(WORLD, "机密抽屉", "钥匙串", "homeassistant.j
 const FORMS_FILE = join(WORLD, "identity", "化形表.md")
 const SYSTEM_PROMPT_FILE = join(WORLD, "identity", "系统提示词.md")
 const SYSTEM_PROMPT_MAX_CHARS = 4000
-const MOOD_STATE_FILE = join(WORLD, "identity", "心情.json")
+const EMOTION_STATE_FILE = join(WORLD, "identity", "情绪.json")
 const STATUS_DIR = join(ROOT, "status")
 const BG_DIR = join(ROOT, "bg")
 const MEM_INDEX_FILE = join(ROOT, "memory-index.db")
@@ -56,20 +57,61 @@ function readConfigStrict() {
 
 // —— 检查插件更新（只读；结果由 lwctl check-update 写进 update-check.json）——
 const UPDATE_CHECK_FILE = join(ROOT, "update-check.json")
+const UPDATE_TARGET_FILE = join(ROOT, "update-target.json")
 const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000
 let updateBusy = false
+let updateRunBusy = false
 // 安装后叫 lwctl；直接在仓库里跑时是 lwctl.mjs
 const LWCTL = existsSync(join(HERE, "lwctl")) ? join(HERE, "lwctl") : join(HERE, "lwctl.mjs")
-function runUpdateCheck() {
-  if (updateBusy) return false
+const BRANCH_RE = /^[A-Za-z0-9._/-]{1,80}$/
+/** 只接受正常的 git 分支名，防止把奇怪参数传给 git */
+function validBranch(value) {
+  const s = String(value || "").trim()
+  if (!s || !BRANCH_RE.test(s) || s.startsWith("-") || s.includes("..") || s.endsWith("/") || s.startsWith("/")) return ""
+  return s
+}
+function savedUpdateBranch() {
+  const v = readJson(UPDATE_TARGET_FILE, null)
+  return v && typeof v === "object" && typeof v.branch === "string" ? validBranch(v.branch) : ""
+}
+function saveUpdateBranch(branch) {
+  if (!validBranch(branch)) return
+  try { writeAtomic(UPDATE_TARGET_FILE, JSON.stringify({ branch, at: new Date().toISOString() }, null, 2)) } catch { /* ignore */ }
+}
+function clearUpdateBranch(branch = "") {
+  try {
+    const cur = savedUpdateBranch()
+    if (branch && cur && cur !== branch) return
+    unlinkSync(UPDATE_TARGET_FILE)
+  } catch { /* ignore */ }
+}
+function runUpdateCheck(branch = "") {
+  if (updateBusy || updateRunBusy) return false
   updateBusy = true
-  const child = spawn(process.execPath, [LWCTL, "check-update", "--json"], {
+  const targetBranch = branch || savedUpdateBranch()
+  const args = [LWCTL, "check-update", "--json"]
+  if (targetBranch) args.push("--branch", targetBranch)
+  const child = spawn(process.execPath, args, {
     env: { ...process.env, LIFE_WORLD_ROOT: ROOT },
     stdio: "ignore",
   })
-  const timer = setTimeout(() => { try { child.kill() } catch { /* ignore */ } updateBusy = false }, 90_000)
-  child.on("close", () => { clearTimeout(timer); updateBusy = false })
-  child.on("error", () => { clearTimeout(timer); updateBusy = false })
+  let settled = false
+  const done = () => {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    updateBusy = false
+  }
+  const timer = setTimeout(() => { try { child.kill() } catch { /* ignore */ } done() }, 90_000)
+  child.on("close", () => {
+    // 只有检查确认成功的目标分支才持久化，失败/非法分支不污染后续自动检查
+    if (branch) {
+      const rep = readJson(UPDATE_CHECK_FILE, null)
+      if (rep && rep.ok === true && ((rep.target && rep.target.branch === branch) || rep.branch === branch)) saveUpdateBranch(branch)
+    }
+    done()
+  })
+  child.on("error", done)
   return true
 }
 /** 和扩展保持同一套 fail-closed：文件存在但读不出来/结构不对，按「开着」处理 */
@@ -87,28 +129,13 @@ function readLocalLockStrict() {
   } catch { return { enabled: true, broken: true } }
 }
 
-/** 概览「她此刻」的当前心情：读 mood 工具维护的 identity/心情.json；过期按平静显示 */
+/** 概览「她此刻」的当前情绪：读 PAD 状态 identity/情绪.json，经同一套算法转成情绪标签 + 强度 */
 function moodOverviewText() {
-  const raw = readJson(MOOD_STATE_FILE, null)
-  const cur = raw && typeof raw === "object" && !Array.isArray(raw) ? raw.current : null
-  if (!cur || typeof cur !== "object" || Array.isArray(cur)) return "平静（当前没有设定心情）"
-  const name = String(cur.name || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
-  const start = Date.parse(String(cur.startedAt || ""))
-  const end = Date.parse(String(cur.endsAt || ""))
-  const moods = Array.isArray(raw.moods) ? raw.moods : []
-  const hit = moods.find((m) => m && typeof m === "object" && String(m.name || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim() === name)
-  if (!name || !hit || !Number.isFinite(start) || !Number.isFinite(end) || end <= Date.now()) return "平静（当前没有设定心情）"
-  const effect = String(hit.effect || "").replace(/\s+/g, " ").trim()
-  const ms = end - Date.now()
-  const remain = (() => {
-    if (ms < 60_000) return "不到 1 分钟"
-    const mins = Math.max(1, Math.round(ms / 60_000))
-    const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60
-    if (d > 0) return `${d} 天${h ? ` ${h} 小时` : ""}`
-    if (h > 0) return `${h} 小时${m ? ` ${m} 分` : ""}`
-    return `${m} 分钟`
-  })()
-  return `「${name}」${effect ? `${effect} · ` : ""}还剩 ${remain}`
+  const raw = readJson(EMOTION_STATE_FILE, null)
+  const st = decayPadState(normalizePadState(raw), Date.now())
+  const base = emotionLabelText(padEmotion(st.pad))
+  const warn = padWarning(st)
+  return warn ? `${base} · ${warn}` : base
 }
 
 /** 生效会话名单（与扩展同一套语义：非数组按默认 qq/home，数组 trim 掉空白） */
@@ -1167,19 +1194,42 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/update-run") {
       // 真更新：交给 lwctl，detached 跑——它会重启看板（连自己一起），不能等在这里
-      try { unlinkSync(join(ROOT, "update-result.json")) } catch { /* ignore */ }
-      const env = { ...process.env, LIFE_WORLD_ROOT: ROOT }
-      delete env.LW_BOARD_HOST
-      delete env.LW_BOARD_PORT
-      const child = spawn(process.execPath, [LWCTL, "update"], {
-        env,
-        cwd: ROOT,
-        detached: true,
-        stdio: ["ignore", openSync(join(ROOT, "update-run.log"), "a"), openSync(join(ROOT, "update-run.log"), "a")],
-      })
-      child.on("error", (e) => console.error("[lwboard] spawn lwctl update failed:", String(e)))
-      child.unref()
-      return json(res, 200, { ok: true, msg: "正在更新，看板会短暂断开，十几秒后刷新本页" })
+      const data = await body(req)
+      // 读完 body 后同步段里检查并置位，避免两个并发请求同时穿过锁（TOCTOU）
+      if (updateRunBusy) return json(res, 200, { ok: false, msg: "已有一次更新在进行中，稍等看板重启" })
+      if (updateBusy) return json(res, 200, { ok: false, msg: "正在检查更新，等检查结束再更新" })
+      const rawBranch = data && typeof data === "object" && typeof data.branch === "string" ? data.branch.trim() : ""
+      const branch = rawBranch ? validBranch(rawBranch) : ""
+      if (rawBranch && !branch) return json(res, 200, { ok: false, msg: "分支名不合法" })
+      updateRunBusy = true
+      try {
+        unlinkSync(join(ROOT, "update-result.json"))
+        // 清掉旧检查报告，重启后的看板不会被「更新前」的切换提示压住
+        unlinkSync(join(ROOT, "update-check.json"))
+      } catch { /* ignore */ }
+      try {
+        const env = { ...process.env, LIFE_WORLD_ROOT: ROOT }
+        delete env.LW_BOARD_HOST
+        delete env.LW_BOARD_PORT
+        const args = [LWCTL, "update"]
+        if (branch) args.push("--branch", branch)
+        const logFd1 = openSync(join(ROOT, "update-run.log"), "a")
+        const logFd2 = openSync(join(ROOT, "update-run.log"), "a")
+        const child = spawn(process.execPath, args, {
+          env,
+          cwd: ROOT,
+          detached: true,
+          stdio: ["ignore", logFd1, logFd2],
+        })
+        child.on("error", (e) => { updateRunBusy = false; console.error("[lwboard] spawn lwctl update failed:", String(e)) })
+        child.on("close", () => { updateRunBusy = false })
+        child.unref()
+        return json(res, 200, { ok: true, msg: branch ? `正在切换到 ${branch} 并更新，看板会短暂断开，十几秒后刷新本页` : "正在更新，看板会短暂断开，十几秒后刷新本页", branch })
+      } catch (e) {
+        updateRunBusy = false
+        console.error("[lwboard] start update failed:", String(e))
+        return json(res, 200, { ok: false, msg: `更新启动失败：${String(e).slice(0, 120)}` })
+      }
     }
     if (req.method === "POST" && url.pathname === "/api/local-lock") {
       const data = await body(req)
@@ -1561,11 +1611,27 @@ const server = http.createServer(async (req, res) => {
       child.unref()
       return json(res, 200, { ok: true, msg: `已保存 ${host}:${port}，正在重启看板` })
     }
+    if (req.method === "GET" && url.pathname === "/api/update-branches") {
+      const r = spawnSync(process.execPath, [LWCTL, "branches", "--json", "--fetch"], { env: { ...process.env, LIFE_WORLD_ROOT: ROOT }, encoding: "utf8", timeout: 15_000 })
+      let data = null
+      try { data = JSON.parse(String(r.stdout || "")) } catch { /* ignore */ }
+      if (!data || !data.ok) return json(res, 200, { ok: false, error: (data && data.error) || String(r.stderr || "").trim().slice(0, 120) || "读取分支失败", branches: [] })
+      const names = new Set((Array.isArray(data.branches) ? data.branches : []).map((b) => b.name))
+      let saved = savedUpdateBranch()
+      if (saved && !names.has(saved)) { clearUpdateBranch(saved); saved = "" }
+      const cur = data.current || ""
+      data.selected = saved || (names.has(cur) ? cur : (data.branches[0] && data.branches[0].name) || "")
+      return json(res, 200, data)
+    }
     if (req.method === "POST" && url.pathname === "/api/update-check") {
-      const started = runUpdateCheck()
+      const data = await body(req)
+      const rawBranch = data && typeof data === "object" && typeof data.branch === "string" ? data.branch.trim() : ""
+      const branch = rawBranch ? validBranch(rawBranch) : ""
+      if (rawBranch && !branch) return json(res, 200, { ok: false, msg: "分支名不合法" })
+      const started = runUpdateCheck(branch)
       return json(res, 200, {
         ok: started,
-        msg: started ? "正在检查更新，稍等几秒刷新" : "上一次检查还没结束",
+        msg: started ? (branch ? `正在检查 ${branch}，稍等几秒刷新` : "正在检查更新，稍等几秒刷新") : "上一次检查/更新还没结束，稍后再试",
         update: readJson(UPDATE_CHECK_FILE, null),
       })
     }

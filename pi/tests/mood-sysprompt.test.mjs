@@ -1,14 +1,17 @@
-// 心情工具 + 系统提示词注入 + 记忆页布局回归
+// 情绪层回归：PAD 状态 / 结构化 <inner>/<reply> / 情绪释放工具 / 系统提示词
 // 跑法：node pi/tests/mood-sysprompt.test.mjs
 import { spawn } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { parsePadTag, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
+import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padWarning, PAD_CRITICAL_TEXT, PAD_WARN_TEXT, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const EXT = readFileSync(join(HERE, "..", "ext", "life-world.ts"), "utf8")
 const LWBOARD = readFileSync(join(HERE, "..", "bin", "lwboard.mjs"), "utf8")
+const QQBRIDGE = readFileSync(join(HERE, "..", "bin", "qq-bridge.mjs"), "utf8")
 const BOARD = readFileSync(join(HERE, "..", "bin", "board.html"), "utf8")
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 let failed = 0
@@ -17,22 +20,90 @@ const good = (name, cond, detail = "") => {
   if (!cond) failed++
 }
 
-// —— 源码断言：mood 工具 & 心情注入 ——
-good("心情：mood 工具存在", /name:\s*"mood"/.test(EXT) && EXT.includes("moodTool(params)"))
-good("心情：mood 工具不在群聊注册", /if\s*\(CHANNEL !== "group"\)\s*addTool\(pi,\s*\{\s*name:\s*"mood"/.test(EXT))
-good("心情：支持 list/set/new 三个动作", /enum:\s*\["list",\s*"set",\s*"new"\]/.test(EXT) && EXT.includes('action === "list"') && EXT.includes('action !== "set" && action !== "new"'))
-good("心情：minutes 要求整数", EXT.includes("Number.isInteger(rawMinutes)"))
-good("心情：状态存 心情.json，展示文档单个 心情.md", EXT.includes('const MOOD_STATE_FILE = join(IDENTITY_DIR, "心情.json")') && EXT.includes("function writeMoodState") && EXT.includes("renderMoodDoc"))
-good("心情：moodLine 读状态而不是整篇 心情.md", (() => {
+// —— 结构化回复解析 ——
+const raw = '<inner>\n对方：在聊价值观\n判断：我不同意但不必要求证明\n<pad p="0.25" a="-0.10" d="0.05">有点被触动</pad>\n</inner>\n<reply>我明白你的意思了～</reply>'
+const parsed = parseStructuredReply(raw)
+good("结构解析：只取 reply，不带 inner/pad", parsed.reply === "我明白你的意思了～" && parsed.structured && !!parsed.pad)
+good("结构解析：PAD 三个数", parsed.pad?.p === 0.25 && parsed.pad?.a === -0.1 && parsed.pad?.d === 0.05)
+good("结构解析：visibleReply 兼容无标签文本", visibleReply("普通回复") === "普通回复")
+good("结构解析：缺 reply 时剥掉 inner 不泄露", visibleReply("<inner>内心</inner>").replace(/\s/g, "") === "")
+good("结构解析：坏 pad 返回 null", parsePadTag('<pad p="1" a="2">x</pad>') === null)
+good("结构解析：未闭合 inner 不泄露", visibleReply("<inner>对方：测试\n判断：内心") === "")
+good("结构解析：多段 inner 最后一个未闭合仍不泄露", parseStructuredReply("<inner>secret1</inner>\n<inner>secret2").reply === "" && parseStructuredReply("<inner>a</inner><inner>b</inner><inner>c").reply === "")
+good("结构解析：带属性的 reply 标签", parseStructuredReply('<inner>x</inner><reply lang="zh">正文</reply>').reply === "正文")
+good("结构解析：多个 pad 取最后一个合法值", parsePadTag('<pad p="0" a="0" d="0">示例</pad><pad p="0.5" a="25%" d="-0.1">实际</pad>')?.a === 0.25)
+good("结构解析：越界 pad 数值夹到 -1~1", (() => {
+  const p = parsePadTag('<pad p="9" a="-9" d="0.5">x</pad>')
+  return p && p.p === 1 && p.a === -1 && p.d === 0.5
+})())
+good("结构解析：只认 inner 内的 pad，reply 里复述的标签不计入", (() => {
+  const r = parseStructuredReply('<inner>x</inner><reply>你发的 <pad p="0.9" a="0.9" d="0.9"> 好有趣</reply>')
+  return r.pad === null && !r.reply.includes("0.9") && r.reply.includes("好有趣")
+})())
+good("结构解析：普通文本提到 <inner> 不当作结构化回复", (() => {
+  const s = "HTML 里的 <inner> 是标签"
+  return visibleReply(s) === s && parseStructuredReply(s).structured === false
+})())
+
+// —— PAD 状态纯函数 ——
+let st = emptyPadState(1000)
+good("PAD：初始平静", emotionLabelText(padEmotion(st.pad)) === "平静" && padWarning(st, 1000) === "")
+for (let i = 0; i < 4; i++) st = applyPadDelta(st, { p: 0.2, a: 0.2, d: 0.1 }, 1000 + i)
+good("PAD：偏移累积与 80% 提示", padWarning(st, 1010) === PAD_WARN_TEXT, `${JSON.stringify(st.pad)} ${padWarning(st, 1010)}`)
+st = applyPadDelta(st, { p: 0.2, a: 0.2, d: 0.1 }, 1020)
+good("PAD：到 90% 提示立刻触发释放场景", padWarning(st, 1020) === PAD_CRITICAL_TEXT, `${JSON.stringify(st.pad)} ${padWarning(st, 1020)}`)
+const beforeRelease = { ...st.pad }
+const released = releasePadState(st, 1040)
+good("PAD：释放 60%（保留 40%）", Math.abs(released.pad.p - beforeRelease.p * 0.4) < 1e-4 && Math.abs(released.pad.a - beforeRelease.a * 0.4) < 1e-4 && Math.abs(released.pad.d - beforeRelease.d * 0.4) < 1e-4 && released.releaseCount === 1)
+good("PAD：衰减 30 分钟约为一半", (() => {
+  const s = normalizePadState({ pad: { p: 0.8, a: -0.4, d: 0.2 }, updatedAt: new Date(1000).toISOString(), lastReleaseAt: null, releaseCount: 0 }, 1000)
+  const d = decayPadState(s, 1000 + 30 * 60_000)
+  return Math.abs(d.pad.p - 0.4) < 0.01 && Math.abs(d.pad.a + 0.2) < 0.01
+})())
+good("PAD：负向低落不触发沉沦/释放提示", padWarning(normalizePadState({ pad: { p: -0.9, a: -0.5, d: -0.3 }, updatedAt: new Date(1000).toISOString() }, 1000), 1010) === "")
+good("PAD：混合符号只看正向峰值（负向主导不提示，正向够高仍提示）", padWarning(normalizePadState({ pad: { p: 0.5, a: -0.9, d: 0 }, updatedAt: new Date(1000).toISOString() }, 1000), 1010) === "" && padWarning(normalizePadState({ pad: { p: 0.85, a: -0.9, d: 0 }, updatedAt: new Date(1000).toISOString() }, 1000), 1010) === PAD_WARN_TEXT)
+good("PAD：单轮每轴最多偏移 ±0.25", (() => {
+  const s = applyPadDelta(emptyPadState(1000), { p: 9, a: -9, d: 0.1 }, 1000)
+  return s.pad.p === 0.25 && s.pad.a === -0.25 && s.pad.d === 0.1
+})())
+good("PAD：平静不挂轻微强度", emotionLabelText(padEmotion({ p: 0, a: 0.2, d: 0 })) === "微动（轻微 · 20%）")
+good("PAD：冷却期内抑制 90% 临界提示", padWarning(normalizePadState({ pad: { p: 0.9, a: 0.9, d: 0.2 }, updatedAt: new Date(2000).toISOString(), lastReleaseAt: new Date(2000).toISOString() }, 3000), 3000) === PAD_WARN_TEXT)
+good("PAD：展示文档可生成且保留最近更新时间", (() => {
+  const doc1 = renderPadDoc(st, 1040)
+  const doc2 = renderPadDoc(st, 999_999)
+  const t1 = (doc1.match(/最近更新：.*/) || [""])[0]
+  const t2 = (doc2.match(/最近更新：.*/) || [""])[0]
+  return doc1.includes("当前情绪") && doc1.includes("PAD") && t1 === t2 && t1 !== "最近更新：无"
+})())
+
+// —— 扩展源码断言 ——
+good("情绪：mood 工具变成 status/release", /name:\s*"mood"/.test(EXT) && /enum:\s*\["status",\s*"release"\]/.test(EXT) && EXT.includes("moodTool(params)"))
+good("情绪：mood 工具不在群聊注册", /if\s*\(CHANNEL !== "group"\)\s*addTool\(pi,\s*\{\s*name:\s*"mood"/.test(EXT))
+good("情绪：状态存 情绪.json，展示文档单个 心情.md", EXT.includes('const EMOTION_STATE_FILE = join(IDENTITY_DIR, "情绪.json")') && EXT.includes("persistEmotionState") && EXT.includes("renderPadDoc"))
+good("情绪：moodLine 读 PAD 状态而不是整篇 心情.md", (() => {
   const i = EXT.indexOf("function moodLine(")
   const j = EXT.indexOf("\n}", i)
   const fn = i >= 0 && j > i ? EXT.slice(i, j) : ""
-  return fn.includes("readMoodState()") && fn.includes("activeMood(") && !fn.includes("readText(MOOD_FILE)")
+  return fn.includes("readEmotionState()") && fn.includes("padEmotion") && !fn.includes("readText(MOOD_FILE)")
 })())
-good("心情：不再引用 心情-存档", !EXT.includes("心情-存档") && !LWBOARD.includes("心情-存档"))
-good("心情：到期自动失效", EXT.includes("endsMs <= now") || EXT.includes("endsMs <= Date.now()") || EXT.includes("end <= Date.now()"))
+good("情绪：不再引用 心情-存档", !EXT.includes("心情-存档") && !LWBOARD.includes("心情-存档"))
+good("情绪：结构化输出只在 QQ 私聊启用", EXT.includes('return CHANNEL === "qq" && ROLE !== "group" && !JUDGE'))
+good("情绪：系统提示含 <inner>/<pad>/<reply> 与反较真要求", EXT.includes('"<inner>"') && EXT.includes("<reply>") && EXT.includes("审稿/论辩评分") && EXT.includes("不要默认索要"))
+good("情绪：message_end 只解析结构化 <inner> 里的 pad 并写状态", EXT.includes("parseStructuredReply(messageText(message)).pad") && EXT.includes("applyReportedPad(pad)"))
+good("情绪：云端不给状态行/结构化提示", EXT.includes("stateText(!cloudActive && CHANNEL !== \"group\")") && EXT.includes("if (!cloudActive && structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK))"))
+good("情绪：启动同步无状态也生成空展示文档", (() => {
+  const i = EXT.indexOf("function syncEmotionDoc(")
+  const j = EXT.indexOf("\n}", i)
+  const fn = i >= 0 && j > i ? EXT.slice(i, j) : ""
+  return !fn.includes("if (!existsSync(EMOTION_STATE_FILE)) return") && fn.includes("renderPadDoc(loaded.state)")
+})())
+good("情绪：归档与时间线只对结构化通道剥离 reply", EXT.includes('if (role === "assistant" && structuredChatEnabled()) text = visibleReply(text).trim()') && EXT.includes('if (role === "assistant" && structuredChatEnabled()) raw = visibleReply(raw)'))
+good("情绪：QQ 桥接只对 QQ 私聊剥离 reply，空结构化回复兜底", QQBRIDGE.includes("this.channel === \"qq\" ? visibleReply(rawText) : rawText") && QQBRIDGE.includes("emptyStructured") && QQBRIDGE.includes("collected.push(\"……\")"))
+good("情绪：释放带冷却校验", EXT.includes("padReleaseCooldownRemaining(loaded.state, now)") && EXT.includes("刚释放过，还在冷却中"))
+good("情绪：每日回顾提示改成 PAD 语义", !EXT.includes("心情用 mood 工具维护（到期自动失效") && EXT.includes("情绪由 PAD 状态后台维护"))
+good("情绪：lwboard 用 PAD 状态生成概览情绪", LWBOARD.includes('join(WORLD, "identity", "情绪.json")') && LWBOARD.includes("padWarning(st)") && LWBOARD.includes("emotionLabelText"))
 
-// —— 源码断言：系统提示词 ——
+// —— 系统提示词源码断言 ——
 good("系统提示词：常量与注入标签", EXT.includes('const SYSTEM_PROMPT_FILE = join(IDENTITY_DIR, "系统提示词.md")') && EXT.includes('const SYSTEM_PROMPT_MARK = "## 系统提示词"'))
 good("系统提示词：before_agent_start 注入 systemPrompt", (() => {
   const i = EXT.indexOf('pi.on("before_agent_start"')
@@ -43,10 +114,10 @@ good("系统提示词：before_agent_start 注入 systemPrompt", (() => {
 good("系统提示词：lwboard 读写接口", LWBOARD.includes('url.pathname === "/api/system-prompt"') && LWBOARD.includes("SYSTEM_PROMPT_MAX_CHARS") && LWBOARD.includes("writeAtomic(SYSTEM_PROMPT_FILE"))
 good("看板：记忆页有系统提示词编辑器与独立日记行", ["sysprompt-text", "sysprompt-save", "sysprompt-count", "sysprompt-hint", "diary-panel"].every((id) => BOARD.includes(`id="${id}"`) || BOARD.includes(`class="${id}"`)) && BOARD.includes('class="sysprompt-panel"') && BOARD.includes("loadSystemPrompt()"))
 good("看板：系统提示词未加载成功时禁止保存", BOARD.includes("sysPromptLoaded") && BOARD.includes('id="sysprompt-save" disabled'))
-good("看板：概览心情空值降级为平静", BOARD.includes("平静（当前没有设定心情）"))
+good("看板：概览心情空值降级为平静", BOARD.includes('$("now-mood").textContent = d.mood || "平静"'))
 
-// —— 运行时：lwboard 的 /api/system-prompt 与概览 mood ——
-const root = mkdtempSync(join(tmpdir(), "lw-mood-sysprompt-"))
+// —— 运行时：lwboard 的 /api/system-prompt 与概览情绪 ——
+const root = mkdtempSync(join(tmpdir(), "lw-emotion-"))
 mkdirSync(join(root, "status"), { recursive: true })
 const identity = join(root, "worlds", "default", "identity")
 mkdirSync(identity, { recursive: true })
@@ -70,33 +141,17 @@ try {
   good("lwboard：启动", up, stderr.slice(0, 300))
 
   const calm = await get("/api/overview")
-  good("概览心情：无状态时显示平静", String(calm.mood || "").includes("平静"), JSON.stringify(calm.mood))
+  good("概览情绪：无状态时显示平静", calm.mood === "平静", JSON.stringify(calm.mood))
 
   const now = Date.now()
-  const moodFile = join(identity, "心情.json")
-  writeFileSync(moodFile, JSON.stringify({
-    version: 1,
-    moods: [{ name: "午后慵懒", effect: "做什么都慢半拍，想窝着", createdAt: new Date(now - 3600_000).toISOString(), lastUsedAt: new Date(now).toISOString(), uses: 1 }],
-    current: { name: "午后慵懒", startedAt: new Date(now).toISOString(), endsAt: new Date(now + 90 * 60_000).toISOString(), minutes: 90 },
-  }, null, 2))
-  const active = await get("/api/overview")
-  good("概览心情：显示名字/效果/剩余时间", String(active.mood).includes("午后慵懒") && String(active.mood).includes("做什么都慢半拍") && String(active.mood).includes("还剩"), JSON.stringify(active.mood))
+  const emoFile = join(identity, "情绪.json")
+  writeFileSync(emoFile, JSON.stringify({ version: 2, pad: { p: 0.5, a: 0.82, d: 0.1 }, updatedAt: new Date(now).toISOString(), lastReleaseAt: null, releaseCount: 0 }, null, 2))
+  const warn80 = await get("/api/overview")
+  good("概览情绪：80% 显示标签+沉沦提示", String(warn80.mood).includes("兴奋") && String(warn80.mood).includes(PAD_WARN_TEXT), JSON.stringify(warn80.mood))
 
-  writeFileSync(moodFile, JSON.stringify({
-    version: 1,
-    moods: [{ name: "午后慵懒", effect: "做什么都慢半拍，想窝着", createdAt: new Date(now - 7200_000).toISOString(), lastUsedAt: new Date(now - 3600_000).toISOString(), uses: 1 }],
-    current: { name: "午后慵懒", startedAt: new Date(now - 7200_000).toISOString(), endsAt: new Date(now - 60_000).toISOString(), minutes: 120 },
-  }, null, 2))
-  const expired = await get("/api/overview")
-  good("概览心情：过期后回到平静", String(expired.mood || "").includes("平静"), JSON.stringify(expired.mood))
-
-  writeFileSync(moodFile, JSON.stringify({
-    version: 1,
-    moods: [],
-    current: { name: "不存在的心情", startedAt: new Date(now).toISOString(), endsAt: new Date(now + 60_000).toISOString(), minutes: 1 },
-  }, null, 2))
-  const orphan = await get("/api/overview")
-  good("概览心情：current 不在心情库时按平静处理", String(orphan.mood || "").includes("平静"), JSON.stringify(orphan.mood))
+  writeFileSync(emoFile, JSON.stringify({ version: 2, pad: { p: 0.7, a: 0.92, d: 0.2 }, updatedAt: new Date(now).toISOString(), lastReleaseAt: null, releaseCount: 0 }, null, 2))
+  const crit = await get("/api/overview")
+  good("概览情绪：90% 显示临界提示", String(crit.mood).includes(PAD_CRITICAL_TEXT), JSON.stringify(crit.mood))
 
   const empty = await get("/api/system-prompt")
   good("系统提示词：空文件读取", empty.ok === true && empty.text === "" && empty.maxChars === 4000, JSON.stringify(empty))
@@ -121,7 +176,6 @@ try {
   const resOld = await fetch(base + "/api/node?id=" + encodeURIComponent("doc-心情-存档.md"))
   good("星图节点：心情-存档不再暴露", resOld.status === 404)
 
-  // 清空
   const cleared = await post("/api/system-prompt", { text: "   " })
   good("系统提示词：清空成功", cleared.ok === true && readFileSync(spFile, "utf8") === "", JSON.stringify(cleared))
 } finally {
