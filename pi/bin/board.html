@@ -319,17 +319,18 @@ section.now{
 #now-last{font-family:var(--mono);font-size:11.5px;color:var(--fg)}
 .now .sec-note{padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--panel-soft);color:var(--fg-2);font-size:11px}
 .now-chart{
-  display:flex;flex-direction:column;min-width:0;padding:14px 16px 10px;border-radius:22px;
-  border:1px solid transparent;
+  display:flex;flex-direction:column;min-width:0;padding:8px 6px 6px;border-radius:22px;
+  border:0;
+  /* 无边框：三层柔光都在自身范围内衰减到透明，自然融入「此刻」面板 */
   background:
-    radial-gradient(540px 320px at 54% 48%,color-mix(in oklab,var(--accent) 10%,transparent),transparent 68%) padding-box,
-    radial-gradient(420px 260px at 90% 0%,var(--accent-soft),transparent 72%) padding-box,
-    radial-gradient(360px 240px at 6% 100%,var(--glow-3),transparent 74%) padding-box,
-    linear-gradient(140deg,color-mix(in oklab,var(--accent) 28%,transparent),transparent 38%,transparent 64%,color-mix(in oklab,var(--brass) 20%,transparent)) border-box;
+    radial-gradient(ellipse 62% 68% at 54% 50%,color-mix(in oklab,var(--accent) 9%,transparent),transparent 100%),
+    radial-gradient(ellipse 38% 44% at 88% 4%,color-mix(in oklab,var(--violet) 6%,transparent),transparent 100%),
+    radial-gradient(ellipse 40% 46% at 8% 98%,color-mix(in oklab,var(--brass) 5%,transparent),transparent 100%);
   position:relative;overflow:hidden;transition:inset .25s ease,border-radius .25s ease,box-shadow .25s ease;
 }
 .now-chart.expanded{
   position:fixed;inset:18px;z-index:130;border-radius:24px;padding:18px 22px 14px;
+  border:1px solid var(--line);
   background-color:color-mix(in oklab,var(--panel-solid) 95%,transparent);
   backdrop-filter:blur(20px);
   box-shadow:0 0 0 100vmax rgba(4,8,14,.58),0 40px 120px rgba(0,0,0,.5);
@@ -347,10 +348,18 @@ body.pad-expanded{overflow:hidden;overscroll-behavior:contain}
 .pad-layers{display:inline-flex;padding:3px;gap:2px;border-radius:999px;border:1px solid var(--line);background:var(--panel-soft);flex:none}
 .pad-layer{--lc:var(--accent);border:1px solid transparent;background:transparent;color:var(--muted);font-size:10.5px;padding:4px 8px;border-radius:999px;line-height:1.2;display:inline-flex;align-items:center;gap:5px}
 .pad-layer[data-layer="slow"]{--lc:var(--brass)}
+.pad-layer[data-layer="field"]{--lc:var(--violet)}
+.pad-layer[data-layer="field"] i{background:radial-gradient(circle,var(--lc) 0 35%,transparent 72%);border:1px solid color-mix(in oklab,var(--lc) 70%,transparent);box-shadow:0 0 8px color-mix(in oklab,var(--lc) 55%,transparent)}
 .pad-layer i{width:6px;height:6px;border-radius:50%;background:var(--lc);box-shadow:0 0 7px var(--lc);opacity:.38;transition:opacity .2s,box-shadow .2s;flex:none}
 .pad-layer:hover{color:var(--fg-2)}
 .pad-layer.on{background:color-mix(in oklab,var(--lc) 14%,transparent);color:var(--fg);border-color:color-mix(in oklab,var(--lc) 32%,transparent);font-weight:600}
 .pad-layer.on i{opacity:1}
+.pad-focus-btn{border:1px solid var(--line-strong);background:var(--panel-soft);color:var(--fg-2);font-size:10.5px;padding:5px 10px;border-radius:999px;line-height:1.2;display:inline-flex;align-items:center;gap:5px;flex:none;transition:color .18s,border-color .18s,background .18s}
+.pad-focus-btn:hover{color:var(--brass);border-color:color-mix(in oklab,var(--brass) 42%,var(--line));background:color-mix(in oklab,var(--brass) 10%,transparent)}
+.pad-focus-btn[aria-pressed="true"]{color:var(--brass);border-color:color-mix(in oklab,var(--brass) 48%,var(--line));background:color-mix(in oklab,var(--brass) 15%,transparent);font-weight:600}
+.pad-focus-btn:focus-visible{outline:2px solid color-mix(in oklab,var(--brass) 55%,transparent);outline-offset:1px}
+.pad-focus-btn:disabled{opacity:.4;cursor:not-allowed}
+.pad-tool-btn:disabled{opacity:.38;cursor:not-allowed}
 .pad-tool-btn{width:27px;height:27px;padding:0;border-radius:9px;border:1px solid var(--line-strong);background:var(--panel-soft);color:var(--fg-2);font-size:14px;line-height:1;display:inline-grid;place-items:center;flex:none}
 .pad-tool-btn:hover{color:var(--accent-strong);border-color:color-mix(in oklab,var(--accent) 45%,var(--line));background:var(--accent-soft)}
 .pad-tool-btn[aria-pressed="true"]{color:var(--accent-strong);border-color:color-mix(in oklab,var(--accent) 42%,var(--line));background:var(--accent-soft)}
@@ -373,8 +382,9 @@ body.pad-expanded{overflow:hidden;overscroll-behavior:contain}
 .pad-legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:4px;font-size:10.5px;color:var(--muted)}
 .pad-legend span{display:inline-flex;align-items:center;gap:6px}
 .pad-legend i{width:7px;height:7px;border-radius:50%;background:var(--c,var(--accent));box-shadow:0 0 8px var(--c,var(--accent));flex:none}
-.pad-legend .pad-legend-line i{width:22px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--violet),var(--accent),var(--accent-strong));box-shadow:none}
-.pad-legend .pad-legend-slow i{width:22px;height:0;border-radius:0;border-top:1.5px dashed var(--brass);background:none;box-shadow:none}
+.pad-legend .pad-legend-line i{width:24px;height:2px;border-radius:1px;background:linear-gradient(90deg,var(--violet),var(--accent),var(--accent-strong));-webkit-mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 4px 7px);mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 4px 7px);box-shadow:none}
+.pad-legend .pad-legend-slow i{width:24px;height:0;border-radius:0;border-top:1.4px dashed color-mix(in oklab,var(--brass) 78%,var(--violet));background:none;box-shadow:none}
+.pad-legend .pad-legend-field i{width:10px;height:10px;border-radius:50%;background:radial-gradient(circle,color-mix(in oklab,var(--violet) 42%,transparent),transparent 70%);border:1px dashed color-mix(in oklab,var(--violet) 70%,transparent);box-shadow:0 0 8px -2px var(--violet)}
 .pad-legend .pad-legend-release i{border-radius:2px;transform:rotate(45deg);background:var(--brass);box-shadow:0 0 8px var(--brass)}
 .pad-legend .pad-legend-warn i{border-radius:50%;background:transparent;border:1px dashed var(--warn);box-shadow:none}
 .imp-tag{display:inline-block;font-size:10px;padding:1px 6px;margin-right:6px;border-radius:5px;background:var(--violet-soft);color:var(--violet)}
@@ -1210,7 +1220,9 @@ section.now{border-radius:32px 32px 32px 12px}
                     <div class="pad-layers" id="pad-layers" role="group" aria-label="显示图层">
                       <button type="button" class="pad-layer on" data-layer="fast" aria-pressed="true"><i></i>快层</button>
                       <button type="button" class="pad-layer on" data-layer="slow" aria-pressed="true"><i></i>慢层</button>
+                      <button type="button" class="pad-layer on" data-layer="field" aria-pressed="true"><i></i>情绪场</button>
                     </div>
+                    <button type="button" class="pad-focus-btn" id="pad-focus" title="聚焦慢层当前状态" aria-label="聚焦慢层当前状态" aria-pressed="false">◎ 聚焦慢层</button>
                     <button type="button" class="pad-tool-btn" id="pad-reset" title="重置视角" aria-label="重置视角">↺</button>
                     <button type="button" class="pad-tool-btn" id="pad-expand" title="放大查看" aria-label="放大查看" aria-pressed="false">⤢</button>
                   </div>
@@ -1219,11 +1231,12 @@ section.now{border-radius:32px 32px 32px 12px}
                   <canvas id="pad-chart" tabindex="0" aria-label="PAD 情绪三维轨迹图（方向键切换数据点）"></canvas>
                   <div class="pad-tip" id="pad-tip" hidden></div>
                   <div class="pad-empty" id="pad-empty" hidden>还没有情绪轨迹<br>聊几句后会开始记录</div>
-                  <div class="pad-hint">拖动旋转 · 滚轮缩放 · 双击复位</div>
+                  <div class="pad-hint" id="pad-hint">拖动旋转 · 滚轮缩放 · 双击复位</div>
                 </div>
                 <div class="pad-legend">
                   <span class="pad-legend-line"><i></i>快层轨迹</span>
                   <span class="pad-legend-slow"><i></i>慢层轨迹</span>
+                  <span class="pad-legend-field"><i></i>情绪场</span>
                   <span class="pad-legend-release"><i></i>释放</span>
                   <span class="pad-legend-warn"><i></i>80% 阈值场</span>
                 </div>
@@ -2661,12 +2674,17 @@ function renderNow(d) {
 
 /* —— PAD 三维轨迹图（Canvas 2D 投影） —— */
 const PAD_VIEW = { hours: 24, points: [], hasData: false }
-const PAD_LAYERS = { fast: true, slow: true }
+const PAD_LAYERS = { fast: true, slow: true, field: true }
+const PAD_LAYER_STORE = { fast: "lw-pad-fast", slow: "lw-pad-slow", field: "lw-pad-field" }
 try {
   PAD_LAYERS.fast = localStorage.getItem("lw-pad-fast") !== "0"
   PAD_LAYERS.slow = localStorage.getItem("lw-pad-slow") !== "0"
+  PAD_LAYERS.field = localStorage.getItem("lw-pad-field") !== "0"
 } catch { /* ignore */ }
 let padExpanded = false
+let padFocus = false
+let padFocusMix = 0
+let padFocusTarget = null
 let padCanvas = null
 let padCtx = null
 let padPalette = null
@@ -2765,6 +2783,40 @@ function padGlowDot(ctx, x, y, r, color, alpha = 1) {
   ctx.fill()
   ctx.restore()
 }
+// 沿折线等距切出连续虚线片段（保证跨点虚线节奏连续），每段带时间进度 tf
+function padDashRuns(pts, tf, dash, gap) {
+  const runs = []
+  if (!pts || pts.length < 2 || !tf || tf.length !== pts.length) return runs
+  const cum = [0]
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y))
+  const total = cum[cum.length - 1]
+  if (!(total > 0.5)) return runs
+  let si = 0
+  const at = (s) => {
+    while (si < pts.length - 2 && cum[si + 1] <= s) si++
+    const len = cum[si + 1] - cum[si]
+    const u = len > 0 ? Math.max(0, Math.min(1, (s - cum[si]) / len)) : 0
+    return {
+      x: pts[si].x + (pts[si + 1].x - pts[si].x) * u,
+      y: pts[si].y + (pts[si + 1].y - pts[si].y) * u,
+      tf: tf[si] + (tf[si + 1] - tf[si]) * u,
+    }
+  }
+  let vi = 0
+  for (let s = 0; s < total; s += dash + gap) {
+    const e = Math.min(total, s + dash)
+    if (e - s < 0.7) break
+    const run = [at(s)]
+    while (vi < pts.length && cum[vi] <= s) vi++
+    while (vi < pts.length && cum[vi] < e) {
+      run.push({ x: pts[vi].x, y: pts[vi].y, tf: tf[vi] })
+      vi++
+    }
+    run.push(at(e))
+    runs.push(run)
+  }
+  return runs
+}
 function drawPadChart(ts = performance.now()) {
   if (!padCanvas || !padCtx) return
   const { w, h } = padSize
@@ -2779,6 +2831,7 @@ function drawPadChart(ts = performance.now()) {
   const rawPts = Array.isArray(PAD_VIEW.points) ? PAD_VIEW.points : []
   const showFast = !!PAD_LAYERS.fast
   const showSlow = !!PAD_LAYERS.slow
+  const showField = !!PAD_LAYERS.field
   let maxAbs = 0
   for (const q of rawPts) {
     maxAbs = Math.max(
@@ -2803,12 +2856,35 @@ function drawPadChart(ts = performance.now()) {
     if (q.y > maxY) maxY = q.y
   }
   const marginX = 40, marginY = 14
-  const scale = Math.max(40, Math.min(
+  const fitScale = Math.max(40, Math.min(
     (w - marginX * 2) / Math.max(0.1, maxX - minX),
     (h - marginY * 2) / Math.max(0.1, maxY - minY),
-  )) * padZoom
-  const cx = w / 2 - ((minX + maxX) / 2) * scale
-  const cy = h / 2 - ((minY + maxY) / 2) * scale
+  ))
+  const baseScale = fitScale * padZoom
+  const baseCx = w / 2 - ((minX + maxX) / 2) * baseScale
+  const baseCy = h / 2 - ((minY + maxY) / 2) * baseScale
+  // 聚焦慢层：把慢层当前状态平滑移到视角中心并放大
+  const lastRaw = rawPts.length ? rawPts[rawPts.length - 1] : null
+  if (padFocus && lastRaw) {
+    padFocusTarget = { p: (Number(lastRaw.sp) || 0) / R, a: (Number(lastRaw.sa) || 0) / R, d: (Number(lastRaw.sd) || 0) / R }
+  }
+  const focusGoal = padFocus && padFocusTarget ? 1 : 0
+  if (padFocusMix !== focusGoal) {
+    const step = padReducedMotion ? 1 : 0.16
+    padFocusMix = padFocusMix < focusGoal ? Math.min(1, padFocusMix + step) : Math.max(0, padFocusMix - step)
+  }
+  if (!focusGoal && padFocusMix <= 0.001) padFocusTarget = null
+  let scale = baseScale, cx = baseCx, cy = baseCy
+  if (padFocusTarget && padFocusMix > 0.001) {
+    const fScale = fitScale * 1.9 * padZoom
+    const o = padProject(padFocusTarget, 0, 0, 1, yaw, pitch)
+    const fCx = w / 2 - o.x * fScale
+    const fCy = h / 2 - o.y * fScale
+    const m = padFocusMix
+    cx = baseCx + (fCx - baseCx) * m
+    cy = baseCy + (fCy - baseCy) * m
+    scale = baseScale + (fScale - baseScale) * m
+  }
   const P = (pt) => padProject(pt, cx, cy, scale, yaw, pitch)
   const LF = (q) => P({ p: (Number(q.p) || 0) / R, a: (Number(q.a) || 0) / R, d: (Number(q.d) || 0) / R })
   const LS = (q) => P({ p: (Number(q.sp) || 0) / R, a: (Number(q.sa) || 0) / R, d: (Number(q.sd) || 0) / R })
@@ -2866,6 +2942,92 @@ function drawPadChart(ts = performance.now()) {
     ctx.lineWidth = 1
     ctx.stroke()
     ctx.restore()
+  }
+
+  // —— 情绪场：当前快层情绪点周围的三维场域（球壳 + 地面环 + 张力连线） ——
+  if (showField && rawPts.length) {
+    const curF = rawPts[rawPts.length - 1]
+    const fx = (Number(curF.p) || 0) / R, fy = (Number(curF.a) || 0) / R, fz = (Number(curF.d) || 0) / R
+    const inten = Math.min(1, Math.max(Math.abs(fx), Math.abs(fy), Math.abs(fz)))
+    // 场域半径随强度增长；贴近坐标边缘时自动收缩，避免球壳被画布裁掉
+    const rf = Math.min(0.5, 0.2 + inten * 0.34, Math.max(0.16, 1.06 - inten))
+    const Fc = P({ p: fx, a: fy, d: fz })
+    const fr = rf * scale
+    // 场域柔光
+    const fglow = ctx.createRadialGradient(Fc.x, Fc.y, 0, Fc.x, Fc.y, Math.max(1, fr * 1.55))
+    fglow.addColorStop(0, padRgba(p.accent, p.light ? 0.15 : 0.22))
+    fglow.addColorStop(0.42, padRgba(p.violet, p.light ? 0.065 : 0.11))
+    fglow.addColorStop(1, "rgba(0,0,0,0)")
+    ctx.save()
+    ctx.fillStyle = fglow
+    ctx.beginPath()
+    ctx.arc(Fc.x, Fc.y, Math.max(1, fr * 1.55), 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+    // 球壳：两层 × 三个正交大圆（真三维圆，随视角旋转）
+    const shells = [
+      { k: 1, alpha: 0.38, dash: [2.6, 3.6], w: 1.05, color: p.accent, offset: padReducedMotion ? 0 : -(ts / 90) % 6.2 },
+      { k: 0.6, alpha: 0.2, dash: [2, 3.4], w: 0.9, color: p.violet, offset: padReducedMotion ? 0 : (ts / 120) % 5.4 },
+    ]
+    for (const sh of shells) {
+      const rr = rf * sh.k
+      for (const plane of ["xy", "xz", "yz"]) {
+        const pts = []
+        for (let i = 0; i <= 36; i++) {
+          const t = (i / 36) * Math.PI * 2
+          const c = Math.cos(t) * rr, s = Math.sin(t) * rr
+          const v = plane === "xy" ? { p: fx + c, a: fy + s, d: fz }
+            : plane === "xz" ? { p: fx + c, a: fy, d: fz + s }
+            : { p: fx, a: fy + c, d: fz + s }
+          pts.push(P(v))
+        }
+        ctx.save()
+        ctx.lineJoin = "round"
+        ctx.lineCap = "round"
+        ctx.setLineDash(sh.dash)
+        ctx.lineDashOffset = sh.offset
+        ctx.strokeStyle = padRgba(sh.color, sh.alpha * gk)
+        ctx.lineWidth = sh.w
+        if (sh.k === 1 && !padReducedMotion) { ctx.shadowColor = padRgba(p.accent, 0.24); ctx.shadowBlur = 6 }
+        ctx.beginPath()
+        pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)))
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+    // 场域在地面的投影环
+    const floorRing = []
+    for (let i = 0; i <= 40; i++) {
+      const t = (i / 40) * Math.PI * 2
+      floorRing.push(P({ p: fx + Math.cos(t) * rf, a: -1, d: fz + Math.sin(t) * rf }))
+    }
+    padStrokePath(ctx, floorRing, p.accent, 0.16 * gk, 1, [3, 4])
+    // 场域微粒
+    for (let i = 0; i < 6; i++) {
+      const ph = padReducedMotion ? 0.5 : (ts / 5200 + i / 6) % 1
+      const th = i * 2.39996 + (padReducedMotion ? 0 : ts / 9000)
+      const el = Math.sin(i * 1.7 + ph * 2.2) * 0.8
+      const cr = Math.cos(el)
+      const q = P({ p: fx + Math.cos(th) * cr * rf * 0.92, a: fy + Math.sin(el) * rf * 0.92, d: fz + Math.sin(th) * cr * rf * 0.92 })
+      padGlowDot(ctx, q.x, q.y, 3.2, p.accentStrong, 0.26 + 0.22 * Math.sin(ph * Math.PI))
+    }
+    // 张力连线：慢层当前 → 快层当前（慢层隐藏时一并隐藏）
+    if (showSlow) {
+      const Sc = P({ p: (Number(curF.sp) || 0) / R, a: (Number(curF.sa) || 0) / R, d: (Number(curF.sd) || 0) / R })
+      const tg = ctx.createLinearGradient(Sc.x, Sc.y, Fc.x, Fc.y)
+      tg.addColorStop(0, padRgba(p.brass, 0.1))
+      tg.addColorStop(0.5, padRgba(p.violet, 0.26))
+      tg.addColorStop(1, padRgba(p.accent, 0.42))
+      ctx.save()
+      ctx.setLineDash([2.5, 4.5])
+      ctx.lineWidth = 1
+      ctx.strokeStyle = tg
+      ctx.beginPath()
+      ctx.moveTo(Sc.x, Sc.y)
+      ctx.lineTo(Fc.x, Fc.y)
+      ctx.stroke()
+      ctx.restore()
+    }
   }
 
   // 80% 阈值边界：真实三维正象限阈值角（P/A/D 任一正向到 0.8 即触发释放提示）
@@ -2998,47 +3160,69 @@ function drawPadChart(ts = performance.now()) {
     return rawPts.length > 1 ? i / (rawPts.length - 1) : 0
   }
 
-  // —— 背景慢层轨迹（渐变虚线 + 空心环） ——
+  const tfs = rawPts.map((_, i) => timeFracAt(i))
+  // 虚线轨迹：沿折线连续切段，按时间分桶合并描边（每层仅 ~14 次 stroke），
+  // 颜色/透明度/线宽按时间进度渐变；只给最新一桶一点柔光，避免逐段 shadow 拖慢帧率
+  const drawDashTrail = (pts, o) => {
+    const runs = padDashRuns(pts, tfs, o.dash, o.gap)
+    if (!runs.length) return
+    const BUCKETS = 14
+    const buckets = Array.from({ length: BUCKETS }, () => [])
+    for (const run of runs) {
+      const mid = run[Math.floor(run.length / 2)].tf
+      buckets[Math.min(BUCKETS - 1, Math.max(0, Math.floor(mid * BUCKETS)))].push(run)
+    }
+    for (let b = 0; b < BUCKETS; b++) {
+      const runsB = buckets[b]
+      if (!runsB.length) continue
+      const t = (b + 0.5) / BUCKETS
+      const rgb = o.colorAt(t)
+      ctx.save()
+      ctx.lineJoin = "round"
+      ctx.lineCap = "round"
+      ctx.beginPath()
+      for (const run of runsB) run.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)))
+      ctx.strokeStyle = padRgbCss(rgb, o.alphaAt(t))
+      ctx.lineWidth = o.widthAt(t)
+      const sh = o.shadowAt ? o.shadowAt(t) : null
+      if (sh && !padReducedMotion) { ctx.shadowColor = padRgbCss(rgb, sh.alpha); ctx.shadowBlur = sh.blur }
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
+
+  // —— 背景慢层轨迹（细虚线 + 空心环） ——
   if (showSlow && slowPts.length > 1) {
-    padStrokePath(ctx, slowPts, p.brass, 0.055, 4.4)
-    const slowGrad = ctx.createLinearGradient(slowPts[0].x, slowPts[0].y, slowPts[slowPts.length - 1].x, slowPts[slowPts.length - 1].y)
-    slowGrad.addColorStop(0, padRgba(p.violet, 0.3))
-    slowGrad.addColorStop(0.55, padRgba(p.brass, 0.58))
-    slowGrad.addColorStop(1, padRgba(p.brass, 0.94))
-    ctx.save()
-    ctx.lineJoin = "round"
-    ctx.lineCap = "round"
-    ctx.setLineDash([5, 4])
-    ctx.beginPath()
-    slowPts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)))
-    ctx.strokeStyle = slowGrad
-    ctx.lineWidth = 1.65
-    if (!padReducedMotion) { ctx.shadowColor = padRgba(p.brass, 0.32); ctx.shadowBlur = 7 }
-    ctx.stroke()
-    ctx.restore()
+    drawDashTrail(slowPts, {
+      dash: 3.4, gap: 3.6,
+      colorAt: (t) => padMixRgb(p.violet, p.brass, Math.min(1, t * 1.15)),
+      alphaAt: (t) => 0.3 + 0.6 * t,
+      widthAt: (t) => 0.95 + 0.3 * t,
+      shadowAt: (t) => (t > 0.86 ? { alpha: 0.26 * ((t - 0.86) / 0.14), blur: 5 } : null),
+    })
     const sLast = slowPts[slowPts.length - 1]
-    padGlowDot(ctx, sLast.x, sLast.y, 13, p.brass, 0.16)
+    padGlowDot(ctx, sLast.x, sLast.y, 12, p.brass, 0.15)
     ctx.save()
     ctx.strokeStyle = padRgba(p.brass, 0.95)
-    ctx.lineWidth = 1.4
+    ctx.lineWidth = 1.3
     ctx.beginPath()
-    ctx.arc(sLast.x, sLast.y, 4.4, 0, Math.PI * 2)
+    ctx.arc(sLast.x, sLast.y, 4.2, 0, Math.PI * 2)
     ctx.stroke()
     ctx.fillStyle = padRgba(p.brass, 0.75)
     ctx.beginPath()
-    ctx.arc(sLast.x, sLast.y, 1.4, 0, Math.PI * 2)
+    ctx.arc(sLast.x, sLast.y, 1.3, 0, Math.PI * 2)
     ctx.fill()
     ctx.restore()
   }
 
-  // —— 快层轨迹（时间渐变 + 辉光 + 事件光点 + 释放星芒 + 流动光点） ——
+  // —— 快层轨迹（细虚线 + 时间渐变 + 事件光点 + 释放星芒 + 流动光点） ——
   if (showFast && fastPts.length > 1) {
     const floorPts = rawPts.map((q) => P({ p: (Number(q.p) || 0) / R, a: -1, d: (Number(q.d) || 0) / R }))
     // 地面投影（渐隐虚线）
     const fg = ctx.createLinearGradient(fastPts[0].x, fastPts[0].y, fastPts[fastPts.length - 1].x, fastPts[fastPts.length - 1].y)
     fg.addColorStop(0, padRgba(p.accent, 0))
-    fg.addColorStop(0.45, padRgba(p.accent, 0.1))
-    fg.addColorStop(1, padRgba(p.accent, 0.24))
+    fg.addColorStop(0.45, padRgba(p.accent, 0.08))
+    fg.addColorStop(1, padRgba(p.accent, 0.2))
     ctx.save()
     ctx.lineJoin = "round"
     ctx.lineCap = "round"
@@ -3046,109 +3230,75 @@ function drawPadChart(ts = performance.now()) {
     ctx.beginPath()
     floorPts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)))
     ctx.strokeStyle = fg
-    ctx.lineWidth = 1.15
+    ctx.lineWidth = 1
     ctx.stroke()
     ctx.restore()
-    // 柔光底
-    ctx.save()
-    ctx.lineJoin = "round"
-    ctx.lineCap = "round"
-    ctx.beginPath()
-    fastPts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)))
-    ctx.strokeStyle = padRgba(p.accent, 0.08)
-    ctx.lineWidth = 6.5
-    if (!padReducedMotion) { ctx.shadowColor = padRgba(p.accent, 0.38); ctx.shadowBlur = 16 }
-    ctx.stroke()
-    ctx.restore()
-    // 时间渐变分段（桶批量描边）
-    const total = fastPts.length - 1
-    const cOld = padRgb(p.violet), cMid = padRgb(p.accent), cNew = padRgb(p.accentStrong)
-    const BUCKETS = 18
-    let segStart = 0
-    for (let b = 0; b < BUCKETS && segStart < total; b++) {
-      const segEnd = b === BUCKETS - 1 ? total : Math.min(total, Math.max(segStart + 1, Math.round(((b + 1) / BUCKETS) * total)))
-      if (segEnd <= segStart) continue
-      const t = (timeFracAt(segStart) + timeFracAt(segEnd)) / 2
-      const rgb = t < 0.55 ? padMixRgb(cOld, cMid, t / 0.55) : padMixRgb(cMid, cNew, (t - 0.55) / 0.45)
-      ctx.save()
-      ctx.lineJoin = "round"
-      ctx.lineCap = "round"
-      if (!padReducedMotion && b >= BUCKETS - 4) {
-        ctx.shadowColor = padRgba(p.accent, 0.55)
-        ctx.shadowBlur = 10
-      }
-      ctx.strokeStyle = padRgbCss(rgb, 0.22 + 0.76 * t)
-      ctx.lineWidth = 1.2 + 1.55 * t
-      ctx.beginPath()
-      for (let i = segStart; i <= segEnd; i++) {
-        const q = fastPts[i]
-        i === segStart ? ctx.moveTo(q.x, q.y) : ctx.lineTo(q.x, q.y)
-      }
-      ctx.stroke()
-      ctx.restore()
-      segStart = segEnd
-    }
+    drawDashTrail(fastPts, {
+      dash: 4.2, gap: 4,
+      colorAt: (t) => (t < 0.55 ? padMixRgb(p.violet, p.accent, t / 0.55) : padMixRgb(p.accent, p.accentStrong, (t - 0.55) / 0.45)),
+      alphaAt: (t) => 0.26 + 0.68 * t,
+      widthAt: (t) => 1 + 0.5 * t,
+      shadowAt: (t) => (t > 0.86 ? { alpha: 0.42 * ((t - 0.86) / 0.14), blur: 6 } : null),
+    })
     // 事件光点 / 释放星芒
     for (let i = 0; i < fastPts.length; i++) {
       const q = fastPts[i], pt = rawPts[i]
       if (pt.kind === "release") {
-        padGlowDot(ctx, q.x, q.y, 16, p.brass, 0.2)
+        padGlowDot(ctx, q.x, q.y, 15, p.brass, 0.18)
         ctx.save()
         ctx.translate(q.x, q.y)
         ctx.rotate(Math.PI / 4)
         ctx.fillStyle = padRgba(p.brass, 0.98)
         ctx.shadowColor = padRgba(p.brass, 0.85)
-        ctx.shadowBlur = 12
-        ctx.fillRect(-3.4, -3.4, 6.8, 6.8)
+        ctx.shadowBlur = 10
+        ctx.fillRect(-3, -3, 6, 6)
         ctx.restore()
         ctx.save()
-        ctx.strokeStyle = padRgba(p.brass, 0.42)
+        ctx.strokeStyle = padRgba(p.brass, 0.38)
         ctx.lineWidth = 1
         ctx.beginPath()
-        ctx.arc(q.x, q.y, 8.2, 0, Math.PI * 2)
+        ctx.arc(q.x, q.y, 7.6, 0, Math.PI * 2)
         ctx.stroke()
         for (let k = 0; k < 4; k++) {
           const a = Math.PI / 4 + (k * Math.PI) / 2
           ctx.beginPath()
-          ctx.moveTo(q.x + Math.cos(a) * 9.5, q.y + Math.sin(a) * 9.5)
-          ctx.lineTo(q.x + Math.cos(a) * (12.5 + (k % 2) * 1.5), q.y + Math.sin(a) * (12.5 + (k % 2) * 1.5))
-          ctx.strokeStyle = padRgba(p.brass, 0.35)
+          ctx.moveTo(q.x + Math.cos(a) * 8.8, q.y + Math.sin(a) * 8.8)
+          ctx.lineTo(q.x + Math.cos(a) * (11.6 + (k % 2) * 1.4), q.y + Math.sin(a) * (11.6 + (k % 2) * 1.4))
+          ctx.strokeStyle = padRgba(p.brass, 0.32)
           ctx.lineWidth = 1
           ctx.stroke()
         }
         ctx.restore()
       } else if (pt.ev) {
         ctx.save()
-        ctx.fillStyle = padRgba(p.accent, 0.16)
+        ctx.fillStyle = padRgba(p.accent, 0.13)
         ctx.beginPath()
-        ctx.arc(q.x, q.y, 3.8, 0, Math.PI * 2)
+        ctx.arc(q.x, q.y, 2.8, 0, Math.PI * 2)
         ctx.fill()
-        ctx.fillStyle = padRgba(p.accentStrong, 0.95)
+        ctx.fillStyle = padRgba(p.accentStrong, 0.88)
         ctx.beginPath()
-        ctx.arc(q.x, q.y, 1.75, 0, Math.PI * 2)
+        ctx.arc(q.x, q.y, 1.3, 0, Math.PI * 2)
         ctx.fill()
         ctx.restore()
       }
     }
-    // 流动光点（按真实时间走最近 45% 段）
+    // 流动光点（单个、低对比，沿最近 45% 段缓慢移动）
     if (!padReducedMotion && fastPts.length > 3 && tSpan > 1) {
-      for (const offset of [0, 0.5]) {
-        const frac = ((ts / 2800 + offset) % 1)
-        const target = tStart + tSpan * (0.55 + 0.45 * frac)
-        let i0 = 0
-        while (i0 < times.length - 2 && times[i0 + 1] < target) i0++
-        const a = times[i0], b = times[i0 + 1]
-        const k = Number.isFinite(a) && Number.isFinite(b) && b > a ? Math.max(0, Math.min(1, (target - a) / (b - a))) : 0
-        const x = fastPts[i0].x + (fastPts[i0 + 1].x - fastPts[i0].x) * k
-        const y = fastPts[i0].y + (fastPts[i0 + 1].y - fastPts[i0].y) * k
-        padGlowDot(ctx, x, y, 9, p.accentStrong, 0.55 * (offset ? 0.55 : 1))
-        ctx.save()
-        ctx.fillStyle = padRgba(p.fg, 0.9)
-        ctx.beginPath()
-        ctx.arc(x, y, 1.6, 0, Math.PI * 2)
-        ctx.fill()
-        ctx.restore()
-      }
+      const frac = (ts / 3600) % 1
+      const target = tStart + tSpan * (0.55 + 0.45 * frac)
+      let i0 = 0
+      while (i0 < times.length - 2 && times[i0 + 1] < target) i0++
+      const a = times[i0], b = times[i0 + 1]
+      const k = Number.isFinite(a) && Number.isFinite(b) && b > a ? Math.max(0, Math.min(1, (target - a) / (b - a))) : 0
+      const x = fastPts[i0].x + (fastPts[i0 + 1].x - fastPts[i0].x) * k
+      const y = fastPts[i0].y + (fastPts[i0 + 1].y - fastPts[i0].y) * k
+      padGlowDot(ctx, x, y, 7.5, p.accentStrong, 0.4)
+      ctx.save()
+      ctx.fillStyle = padRgba(p.fg, 0.85)
+      ctx.beginPath()
+      ctx.arc(x, y, 1.3, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
     }
   }
 
@@ -3212,6 +3362,37 @@ function drawPadChart(ts = performance.now()) {
       ctx.stroke()
       ctx.restore()
     }
+  }
+
+  // 聚焦准星：慢层当前状态被移到视角中心
+  if (padFocusMix > 0.02 && padFocusTarget) {
+    const m = padFocusMix
+    const c = P(padFocusTarget)
+    const rr = 15 + (padReducedMotion ? 0 : Math.sin(ts / 700) * 1.2)
+    ctx.save()
+    ctx.globalAlpha = m
+    ctx.strokeStyle = padRgba(p.brass, 0.55)
+    ctx.lineWidth = 1
+    ctx.setLineDash([3, 4])
+    ctx.beginPath()
+    ctx.arc(c.x, c.y, rr, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.setLineDash([])
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2
+      ctx.beginPath()
+      ctx.moveTo(c.x + Math.cos(a) * (rr + 2.5), c.y + Math.sin(a) * (rr + 2.5))
+      ctx.lineTo(c.x + Math.cos(a) * (rr + 7.5), c.y + Math.sin(a) * (rr + 7.5))
+      ctx.strokeStyle = padRgba(p.brass, 0.45)
+      ctx.stroke()
+    }
+    ctx.globalAlpha = m * 0.8
+    ctx.font = `600 10px ${p.sans}`
+    ctx.fillStyle = padRgba(p.brass, 0.9)
+    ctx.textAlign = "left"
+    ctx.textBaseline = "middle"
+    ctx.fillText("聚焦 · 慢层", 10, 14)
+    ctx.restore()
   }
 }
 function setPadHover(sp) {
@@ -3349,13 +3530,15 @@ function initPadChart() {
   document.querySelectorAll(".pad-layer").forEach((btn) => {
     btn.addEventListener("click", () => {
       const key = btn.dataset.layer
-      if (key !== "fast" && key !== "slow") return
+      if (!(key in PAD_LAYER_STORE)) return
       PAD_LAYERS[key] = !PAD_LAYERS[key]
-      try { localStorage.setItem(key === "fast" ? "lw-pad-fast" : "lw-pad-slow", PAD_LAYERS[key] ? "1" : "0") } catch { /* ignore */ }
+      try { localStorage.setItem(PAD_LAYER_STORE[key], PAD_LAYERS[key] ? "1" : "0") } catch { /* ignore */ }
+      if (key === "slow" && !PAD_LAYERS.slow && padFocus) padSetFocus(false)
       setPadHover(null)
       padSyncLayerButtons()
     })
   })
+  $("pad-focus")?.addEventListener("click", () => padSetFocus(!padFocus))
   $("pad-reset")?.addEventListener("click", padResetView)
   $("pad-expand")?.addEventListener("click", () => padSetExpanded(!padExpanded))
   window.addEventListener("keydown", (e) => {
@@ -3372,6 +3555,7 @@ function initPadChart() {
     else if (!chart.contains(document.activeElement)) { e.preventDefault(); first.focus() }
   })
   padSyncLayerButtons()
+  padSyncFocusButton()
   requestAnimationFrame(padFrame)
 }
 function padSyncLayerButtons() {
@@ -3381,10 +3565,38 @@ function padSyncLayerButtons() {
     btn.setAttribute("aria-pressed", on ? "true" : "false")
   })
 }
+function padSyncFocusButton() {
+  const btn = $("pad-focus")
+  if (!btn) return
+  const hasPts = Array.isArray(PAD_VIEW.points) && PAD_VIEW.points.length > 0
+  btn.disabled = !hasPts
+  btn.setAttribute("aria-pressed", padFocus ? "true" : "false")
+  btn.title = padFocus ? "取消聚焦慢层" : "聚焦慢层当前状态"
+  btn.setAttribute("aria-label", padFocus ? "取消聚焦慢层" : "聚焦慢层当前状态")
+  btn.textContent = padFocus ? "◎ 取消聚焦" : "◎ 聚焦慢层"
+  const hint = $("pad-hint")
+  if (hint) hint.textContent = padFocus ? "已聚焦慢层 · 拖动旋转 · 滚轮缩放 · 双击复位" : "拖动旋转 · 滚轮缩放 · 双击复位"
+}
+function padSetFocus(on) {
+  const want = !!on
+  if (want) {
+    const pts = Array.isArray(PAD_VIEW.points) ? PAD_VIEW.points : []
+    if (!pts.length) return
+    if (!PAD_LAYERS.slow) {
+      PAD_LAYERS.slow = true
+      try { localStorage.setItem(PAD_LAYER_STORE.slow, "1") } catch { /* ignore */ }
+      padSyncLayerButtons()
+    }
+  }
+  padFocus = want
+  padSyncFocusButton()
+  setPadHover(null)
+}
 function padResetView() {
   padYaw = -0.5
   padPitch = 0.3
   padZoom = 1
+  if (padFocus) padSetFocus(false)
   setPadHover(null)
 }
 let padChartPlaceholder = null
@@ -3437,6 +3649,8 @@ async function loadEmotion() {
     const nextPoints = Array.isArray(d.points) ? d.points : []
     PAD_VIEW.points = nextPoints
     PAD_VIEW.hasData = !!d.hasData
+    if (!nextPoints.length && padFocus) padSetFocus(false)
+    padSyncFocusButton()
     if (oldHover) {
       const same = nextPoints.find((q) => q.t === oldHover.pt.t)
       if (same) padHover = { ...oldHover, pt: same }
