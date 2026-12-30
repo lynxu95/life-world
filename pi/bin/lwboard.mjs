@@ -17,7 +17,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { backupWorld, backupLog, backupSize } from "./world-backup.mjs"
 import { usageStats } from "./usage-stats.mjs"
 import { appendCommand, waitAck } from "./control-queue.mjs"
-import { buildPadSeries, decayPadState, emotionLabelText, normalizePadState, padEmotion, padTriggerIntensity, padWarning, PAD_FAST_HALF_LIFE_MS, PAD_SLOW_COUPLING, PAD_SLOW_HALF_LIFE_MS } from "./pad-state.mjs"
+import { buildPadSeries, decayPadState, emotionLabelText, normalizePadState, padEmotion, padTriggerIntensity, padWarning, PAD_EMOTION_LABELS, PAD_FAST_HALF_LIFE_MS, PAD_SLOW_COUPLING, PAD_SLOW_HALF_LIFE_MS } from "./pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = process.env.LIFE_WORLD_ROOT || join(homedir(), ".local/share/life-world")
@@ -939,6 +939,7 @@ const server = http.createServer(async (req, res) => {
         halfLifeMinutes: Number((PAD_FAST_HALF_LIFE_MS / 60_000).toFixed(1)),
         hasData,
         ...snap,
+        labels: PAD_EMOTION_LABELS,
         points: series.points,
       })
     }
