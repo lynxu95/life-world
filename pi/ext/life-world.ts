@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 import { createRequire } from "node:module"
 import { parsePadOnlyReply, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
-import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padReleaseCooldownRemaining, padWarning, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
+import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padReleaseCooldownRemaining, padTriggerIntensity, padWarning, releasePadState, renderPadDoc, PAD_CATHARSIS, PAD_CRITICAL } from "../bin/pad-state.mjs"
 
 /**
  * life-world · pi 版
@@ -935,7 +935,7 @@ function moodTool(params: any): string {
     const bg = padEmotion(st.slow)
     const warn = padWarning(st)
     const bgLine = bg.intensity >= 0.15 ? `\n背景心情：${emotionLabelText(bg)}。` : ""
-    return `当前情绪：${emotionLabelText(e)}。${bgLine}${warn ? `\n${warn}` : ""}\n到临界想释放时可用 mood({ action: "release" })；释放只作用在当前情绪（快层）：愉悦回退 60%、唤醒回退 90%、掌控回退 40%，背景慢层随后靠张力慢慢对齐。`
+    return `当前情绪：${emotionLabelText(e)}。${bgLine}${warn ? `\n${warn}` : ""}\n到释放点可用 mood({ action: "release" })：只看唤醒 A——0.6 提醒释放倾向，0.8「情感宣泄」要求尽快释放（快层 P 回退 60%、A 回退 90%、D 回退 40%），0.9「情感爆发」要求立刻释放（快层 P 回退 60%，A、D 直接降到 -0.3）；背景慢层随后靠张力慢慢对齐。`
   }
   if (action === "release") {
     const result = withWorldLock(() => {
@@ -944,14 +944,17 @@ function moodTool(params: any): string {
       const now = Date.now()
       const cooling = padReleaseCooldownRemaining(loaded.state, now)
       if (cooling > 0) return `刚释放过，还在冷却中（约 ${Math.ceil(cooling / 1000)} 秒后再试）。`
-      const before = padEmotion(decayPadState(loaded.state, now).fast)
+      const decayed = decayPadState(loaded.state, now)
+      const aNow = padTriggerIntensity(decayed.fast)
+      const releaseKind = aNow >= PAD_CRITICAL ? "情感爆发" : aNow >= PAD_CATHARSIS ? "情感宣泄" : "主动释放"
+      const before = padEmotion(decayed.fast)
       const next = releasePadState(loaded.state, now)
       persistEmotionState(next, "release")
-      return `情绪已释放（释放前：${emotionLabelText(before)}）。当前情绪：${emotionLabelText(padEmotion(next.fast))}；背景心情保留：${emotionLabelText(padEmotion(next.slow))}。`
+      return `情绪已释放（${releaseKind}；释放前：${emotionLabelText(before)}）。当前情绪：${emotionLabelText(padEmotion(next.fast))}；背景心情保留：${emotionLabelText(padEmotion(next.slow))}。`
     })
     return result || "情绪状态写入超时（锁被占用），没改成，稍后再试。"
   }
-  return "action 只能是 status（查看当前情绪与背景心情）或 release（触发情绪释放，只作用快层：愉悦回退 60%、唤醒回退 90%、掌控回退 40%）。"
+  return "action 只能是 status（查看当前情绪与背景心情）或 release（触发情绪释放：只看唤醒 A；A<0.9 按宣泄额度——快层 P 回退 60%、A 回退 90%、D 回退 40%；A≥0.9 为情感爆发——P 回退 60%，A、D 直接降到 -0.3）。"
 }
 
 function currentModelLine(): string {
@@ -7198,11 +7201,11 @@ export default function (pi: ExtensionAPI) {
   if (CHANNEL !== "group") addTool(pi, {
     name: "mood",
     label: "Mood",
-    description: "情绪状态与释放工具。情绪由 PAD 快慢两层后台维护（快层是当前心情，慢层是背景底色，两者像皮筋一样相互牵引），这里可以查看当前情绪与背景心情，或在情绪到临界/想要释放时触发一次情绪释放：只把快层回退（愉悦 60%、唤醒 90%、掌控 40%），慢层随后靠张力慢慢对齐。具体释放场景（高潮、大哭、发火等）由你根据当前对话判断，不需要在这里说明类型。",
+    description: "情绪状态与释放工具。情绪由 PAD 快慢两层后台维护（快层是当前心情，慢层是背景底色，两者像皮筋一样相互牵引），这里可以查看当前情绪与背景心情，或在情绪到释放点/想要释放时触发一次情绪释放。释放只看唤醒 A（快层）：A≥0.6 提醒释放倾向，A≥0.8「情感宣泄」要求尽快释放（快层 P 回退 60%、A 回退 90%、D 回退 40%），A≥0.9「情感爆发」要求立刻释放（快层 P 回退 60%，A、D 直接降到 -0.3）；慢层随后靠张力慢慢对齐。具体释放场景（高潮、大哭、发火等）由你根据当前对话判断，不需要在这里说明类型。",
     parameters: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["status", "release"], description: "status=查看当前情绪与背景心情；release=触发情绪释放（只作用快层：愉悦回退 60%、唤醒回退 90%、掌控回退 40%）" },
+        action: { type: "string", enum: ["status", "release"], description: "status=查看当前情绪与背景心情；release=触发情绪释放（只看唤醒 A：A<0.9 按宣泄额度 P/A/D 回退 60%/90%/40%；A≥0.9 情感爆发：P 回退 60%，A、D 直接降到 -0.3）" },
       },
       required: ["action"],
     },

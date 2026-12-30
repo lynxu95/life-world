@@ -1,19 +1,24 @@
 // PAD 情绪状态（纯函数，扩展 / 看板 / 测试共用）
 // P=愉悦 A=唤醒 D=掌控，范围 -1~1。
-// 展示强度取最大轴绝对值（含负向低落/不安）；释放警示只看正向峰值 max(P,A,D,0)：
-// 到 80% 提示沉沦想释放，到 90% 提示立刻触发释放场景；负向情绪不会触发释放警示。
+// 展示强度取最大轴绝对值（含负向低落/不安）；释放警示只看唤醒 A（快层，正向）：
+// 到 0.6 提醒释放倾向；到 0.8 情感宣泄（要求尽快释放，按 PAD_RELEASE_KEEP 额度）；
+// 到 0.9 情感爆发（要求立刻释放，P 同 0.8，A、D 直接降到 -0.3）；负向 A 不会触发释放警示。
 
 export const PAD_VERSION = 3
-export const PAD_WARN = 0.8
+export const PAD_WARN = 0.6
+export const PAD_CATHARSIS = 0.8
 export const PAD_CRITICAL = 0.9
-export const PAD_RELEASE_KEEP = { p: 0.4, a: 0.1, d: 0.6 } // 释放只看快层：P 留 40% / A 留 10% / D 留 60%
+export const PAD_BURST_RESET = -0.3 // 情感爆发时 A、D 直接降到的值
+export const PAD_RELEASE_KEEP = { p: 0.4, a: 0.1, d: 0.6 } // 宣泄额度（快层）：P 留 40% / A 留 10% / D 留 60%
 export const PAD_STEP_LIMIT = 0.25 // 单轮偏移上限，防情绪瞬移
 export const PAD_FAST_HALF_LIFE_MS = 3.5 * 60_000 // 快层向慢层靠拢：张力差值半衰期 3.5 分钟（约 15 分钟对齐）
 export const PAD_SLOW_HALF_LIFE_MS = 2 * 60 * 60_000 // 慢层向基准衰减：半衰期 2 小时（约 8 小时回到基准附近）
 export const PAD_SLOW_COUPLING = 0.3 // 张力中分给慢层的比例 r = k_m / (k_f + k_m)
 export const PAD_RELEASE_COOLDOWN_MS = 5 * 60_000
-export const PAD_WARN_TEXT = "有些沉沦，想要释放"
-export const PAD_CRITICAL_TEXT = "已到临界，立刻触发释放场景"
+export const PAD_WARN_TEXT = "情绪有些涌动，想释放时可以释放"
+export const PAD_CATHARSIS_TEXT = "情感宣泄：要求尽快释放"
+export const PAD_CRITICAL_TEXT = "情感爆发：要求立刻释放"
+export const PAD_COOLDOWN_TEXT = "情感宣泄：冷却中，稍后再释放"
 
 const clamp = (n, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, Number.isFinite(n) ? n : 0))
 const round4 = (n) => Math.round(n * 10000) / 10000
@@ -132,10 +137,9 @@ export function padIntensity(pad) {
   return Math.max(Math.abs(p), Math.abs(a), Math.abs(d))
 }
 
-/** 后台算法：PAD 向量 → 情绪标签 + 强度等级（只注入自然语言，不暴露数值） */
+/** 释放触发强度：只看唤醒 A（正向，0~1） */
 export function padTriggerIntensity(pad) {
-  const p = Number(pad?.p) || 0, a = Number(pad?.a) || 0, d = Number(pad?.d) || 0
-  return Math.max(p, a, d, 0)
+  return Math.max(Number(pad?.a) || 0, 0)
 }
 
 export function padReleaseCooldownRemaining(state, now = Date.now()) {
@@ -201,13 +205,19 @@ export function emotionLabelText(e) {
   return e.level ? `${e.label}（${e.level} · ${e.percent}%）` : e.label
 }
 
-/** 80% / 90% 提示文案（按快层当前情绪）；释放后冷却期内不重复报 90% 临界 */
+/** 释放提示（只看快层 A）：≥0.6 提醒倾向 / ≥0.8 情感宣泄 / ≥0.9 情感爆发（冷却期内不重复报爆发） */
 export function padWarning(state, now = Date.now()) {
   const s = decayPadState(state, now)
-  const hi = padTriggerIntensity(s.fast)
+  const a = padTriggerIntensity(s.fast)
   const cooling = padReleaseCooldownRemaining(s, now) > 0
-  if (hi >= PAD_CRITICAL && !cooling) return PAD_CRITICAL_TEXT
-  if (hi >= PAD_WARN) return PAD_WARN_TEXT
+  if (cooling) {
+    if (a >= PAD_CATHARSIS) return PAD_COOLDOWN_TEXT
+    if (a >= PAD_WARN) return PAD_WARN_TEXT
+    return ""
+  }
+  if (a >= PAD_CRITICAL) return PAD_CRITICAL_TEXT
+  if (a >= PAD_CATHARSIS) return PAD_CATHARSIS_TEXT
+  if (a >= PAD_WARN) return PAD_WARN_TEXT
   return ""
 }
 
@@ -230,16 +240,25 @@ export function applyPadDelta(state, delta, now = Date.now()) {
   }
 }
 
-/** 情绪释放：只打快层——P 留 40% / A 留 10% / D 留 60%；慢层不动，之后靠张力慢慢与快层对齐 */
+/** 情绪释放：只打快层。A < 0.9（含 0.8 情感宣泄及手动释放）：P 留 40% / A 留 10% / D 留 60%；
+ *  A ≥ 0.9（情感爆发）：P 留 40%，A、D 直接降到 -0.3。慢层不动，之后靠张力慢慢与快层对齐 */
 export function releasePadState(state, now = Date.now()) {
   const s = decayPadState(state, now)
+  const burst = padTriggerIntensity(s.fast) >= PAD_CRITICAL
+  const fast = burst
+    ? {
+        p: round4(s.fast.p * PAD_RELEASE_KEEP.p),
+        a: PAD_BURST_RESET,
+        d: PAD_BURST_RESET,
+      }
+    : {
+        p: round4(s.fast.p * PAD_RELEASE_KEEP.p),
+        a: round4(s.fast.a * PAD_RELEASE_KEEP.a),
+        d: round4(s.fast.d * PAD_RELEASE_KEEP.d),
+      }
   return {
     ...s,
-    fast: {
-      p: round4(s.fast.p * PAD_RELEASE_KEEP.p),
-      a: round4(s.fast.a * PAD_RELEASE_KEEP.a),
-      d: round4(s.fast.d * PAD_RELEASE_KEEP.d),
-    },
+    fast,
     lastReleaseAt: new Date(now).toISOString(),
     releaseCount: (s.releaseCount || 0) + 1,
     updatedAt: new Date(now).toISOString(),
