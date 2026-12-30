@@ -130,56 +130,68 @@ good("PAD：单轮每轴最多偏移 ±0.25（加到快层）", (() => {
   const s = applyPadDelta(emptyPadState(1000), { p: 9, a: -9, d: 0.1 }, 1000)
   return s.fast.p === 0.25 && s.fast.a === -0.25 && s.fast.d === 0.1 && s.slow.p === 0
 })())
-good("PAD：轻微唤醒按方向匹配", (() => {
+good("PAD：轻微唤醒按 ALMA 固定锚点匹配", (() => {
   const got = padEmotion({ p: 0, a: 0.2, d: 0 })
-  return got.label === "警觉" && got.level === "轻微" && got.percent === 20 && emotionLabelText(got) === "警觉（轻微 · 20%）"
+  return got.label === "希望" && got.level === "轻微" && got.percent === 20 && emotionLabelText(got) === "希望（轻微 · 20%）"
 })())
-good("PAD：弱强度正/负向按方向一致匹配", (() => {
+good("PAD：弱强度按 ALMA 固定锚点最近邻匹配", (() => {
   const cases = [
-    [{ p: 0.2, a: 0, d: 0 }, "开心"],
-    [{ p: 0.2, a: 0.2, d: 0.1 }, "期待"],
-    [{ p: 0.2, a: -0.2, d: 0 }, "放松"],
-    [{ p: -0.2, a: 0.2, d: 0 }, "烦躁"],
-    [{ p: -0.2, a: -0.2, d: 0 }, "厌倦"],
-    [{ p: -0.2, a: 0, d: 0 }, "失望"],
-    [{ p: 0, a: 0.9, d: 0 }, "警觉"],
+    [{ p: 0.2, a: 0, d: 0 }, "希望"],
+    [{ p: 0.2, a: 0.2, d: 0.1 }, "爱"],
+    [{ p: 0.2, a: -0.2, d: 0 }, "幸灾乐祸"],
+    [{ p: -0.2, a: 0.2, d: 0 }, "反感"],
+    [{ p: -0.2, a: -0.2, d: 0 }, "怨恨"],
+    [{ p: -0.2, a: 0, d: 0 }, "反感"],
+    [{ p: 0, a: 0.9, d: 0 }, "愤怒"],
   ]
   return cases.every(([pad, want]) => padEmotion(pad).label === want)
 })())
-good("PAD：强度跨 0.35 平滑过渡不跳词", (() => {
-  const dirs = [[1, 0, 0], [-1, 0, 0], [1, 1, 1], [-1, 1, 0], [-1, 1, -1], [0, 1, 1], [1, -1, 0]]
-  const norm = (v) => { const m = Math.max(...v.map(Math.abs)); return v.map((x) => (x / m) * 0.34) }
-  return dirs.every((d) => {
-    const low = norm(d)
-    const high = low.map((x) => (x / 0.34) * 0.36)
-    return padEmotion({ p: low[0], a: low[1], d: low[2] }).label === padEmotion({ p: high[0], a: high[1], d: high[2] }).label
-  })
+good("PAD：同一方向不同强度落到不同情绪词（ALMA 绝对坐标）", (() => {
+  const low = padEmotion({ p: 0.268, a: 0.152, d: 0.164 })
+  const high = padEmotion({ p: 0.615, a: 0.369, d: 0.374 })
+  return low.label === "爱" && high.label === "满足" && low.label !== high.label
 })())
-good("PAD：情绪词表覆盖 45 个标签与 8 个象限，中心点间距>=0.2且自映射", (() => {
+good("PAD：情绪词表严格采用 ALMA 24 个 OCC 情绪与坐标", (() => {
   const labels = PAD_EMOTION_LABELS.map((x) => x.label)
-  const octants = new Set(PAD_EMOTION_LABELS.filter((x) => x.p !== 0 && x.a !== 0 && x.d !== 0).map((x) => `${Math.sign(x.p)}${Math.sign(x.a)}${Math.sign(x.d)}`))
-  const selfOk = PAD_EMOTION_LABELS.every((e) => padEmotion(e).label === e.label)
-  let minD = Infinity
-  for (let i = 0; i < PAD_EMOTION_LABELS.length; i++) for (let j = i + 1; j < PAD_EMOTION_LABELS.length; j++) {
-    const a = PAD_EMOTION_LABELS[i], b = PAD_EMOTION_LABELS[j]
-    minD = Math.min(minD, Math.hypot(a.p - b.p, a.a - b.a, a.d - b.d))
-  }
-  return labels.length === 45 && new Set(labels).size === 45 && octants.size === 8 && selfOk && minD >= 0.2 && ["开心", "兴奋", "得意", "温柔", "难过", "生气", "焦虑", "厌恶", "害羞", "笃定", "思念"].every((x) => labels.includes(x))
+  const selfOk = PAD_EMOTION_LABELS.every((e) => {
+    const first = PAD_EMOTION_LABELS.find((o) => o.p === e.p && o.a === e.a && o.d === e.d)
+    return padEmotion(e).label === first.label
+  })
+  const dupPairs = (() => {
+    const seen = new Map(); let dup = 0
+    for (const e of PAD_EMOTION_LABELS) {
+      const k = `${e.p},${e.a},${e.d}`
+      if (seen.has(k)) dup++; else seen.set(k, e.label)
+    }
+    return dup
+  })()
+  const by = Object.fromEntries(PAD_EMOTION_LABELS.map((e) => [e.label, e]))
+  const expect = [
+    ["钦佩", 0.5, 0.3, -0.2], ["愤怒", -0.51, 0.59, 0.25], ["反感", -0.4, 0.2, 0.1], ["失望", -0.3, 0.1, -0.4],
+    ["痛苦", -0.4, -0.2, -0.5], ["恐惧", -0.64, 0.6, -0.43], ["担忧成真", -0.5, -0.3, -0.7], ["幸灾乐祸", 0.3, -0.3, -0.1],
+    ["满足", 0.6, 0.5, 0.4], ["感激", 0.4, 0.2, -0.3], ["为他高兴", 0.4, 0.2, 0.2], ["憎恨", -0.6, 0.6, 0.3],
+    ["希望", 0.2, 0.2, -0.1], ["快乐", 0.4, 0.2, 0.1], ["喜欢", 0.4, 0.16, -0.24], ["爱", 0.3, 0.1, 0.2],
+    ["怜悯", -0.4, -0.2, -0.5], ["自豪", 0.4, 0.3, 0.3], ["宽慰", 0.2, -0.3, 0.4], ["懊悔", -0.3, 0.1, -0.6],
+    ["责备", -0.3, -0.1, 0.4], ["怨恨", -0.2, -0.3, -0.2], ["满意", 0.3, -0.2, 0.4], ["羞愧", -0.3, 0.1, -0.6],
+  ]
+  const spot = expect.every(([l, p, a, d]) => by[l]?.p === p && by[l]?.a === a && by[l]?.d === d)
+  const need = ["钦佩", "愤怒", "反感", "失望", "痛苦", "恐惧", "担忧成真", "幸灾乐祸", "满足", "感激", "为他高兴", "憎恨", "希望", "快乐", "喜欢", "爱", "怜悯", "自豪", "宽慰", "懊悔", "责备", "怨恨", "满意", "羞愧"]
+  return labels.length === 24 && new Set(labels).size === 24 && need.every((x) => labels.includes(x)) && selfOk && dupPairs === 2 && spot
 })())
-good("PAD：细分情绪最近邻样例（含偏离中心点）", (() => {
+good("PAD：ALMA 细分情绪最近邻样例（含偏离中心点）", (() => {
   const cases = [
-    [{ p: 0.50, a: 0.75, d: 0.20 }, "兴奋"],
-    [{ p: 0.45, a: -0.15, d: -0.30 }, "温柔"],
-    [{ p: -0.70, a: 0.80, d: 0.55 }, "愤怒"],
-    [{ p: -0.50, a: 0.35, d: -0.55 }, "羞耻"],
-    [{ p: -0.20, a: -0.55, d: 0.05 }, "无聊"],
-    [{ p: 0.15, a: 0.10, d: 0.55 }, "笃定"],
-    [{ p: 0.50, a: 0.78, d: 0.15 }, "兴奋"],
-    [{ p: 0.42, a: -0.12, d: -0.28 }, "温柔"],
-    [{ p: -0.65, a: 0.75, d: 0.50 }, "愤怒"],
-    [{ p: -0.45, a: 0.32, d: -0.50 }, "羞耻"],
-    [{ p: -0.18, a: -0.50, d: 0.05 }, "无聊"],
-    [{ p: 0.12, a: 0.08, d: 0.50 }, "笃定"],
+    [{ p: 0.60, a: 0.50, d: 0.40 }, "满足"],
+    [{ p: 0.40, a: 0.20, d: 0.10 }, "快乐"],
+    [{ p: -0.64, a: 0.60, d: -0.43 }, "恐惧"],
+    [{ p: -0.51, a: 0.59, d: 0.25 }, "愤怒"],
+    [{ p: 0.20, a: -0.30, d: 0.40 }, "宽慰"],
+    [{ p: -0.30, a: 0.10, d: -0.60 }, "懊悔"],
+    [{ p: 0.30, a: -0.20, d: 0.40 }, "满意"],
+    [{ p: -0.50, a: -0.30, d: -0.70 }, "担忧成真"],
+    [{ p: 0.62, a: 0.48, d: 0.38 }, "满足"],
+    [{ p: -0.66, a: 0.62, d: -0.45 }, "恐惧"],
+    [{ p: -0.28, a: 0.12, d: -0.58 }, "懊悔"],
+    [{ p: 0.33, a: -0.18, d: 0.38 }, "满意"],
   ]
   return cases.every(([pad, want]) => padEmotion(pad).label === want)
 })())
@@ -297,8 +309,14 @@ good("情绪：释放带冷却校验", EXT.includes("padReleaseCooldownRemaining
 good("情绪：每日回顾提示改成 PAD 语义", !EXT.includes("心情用 mood 工具维护（到期自动失效") && EXT.includes("情绪由 PAD 状态后台维护"))
 good("情绪：lwboard 用 PAD 状态生成概览情绪（快层当前 + 慢层标签）", LWBOARD.includes('join(WORLD, "identity", "情绪.json")') && LWBOARD.includes("padWarning(st, now)") && LWBOARD.includes("emotionLabelText") && LWBOARD.includes("slowLabel") && LWBOARD.includes("st.fast"))
 good("情绪：PAD 历史落盘两层与释放标记", EXT.includes('const EMOTION_HISTORY_FILE = join(IDENTITY_DIR, "情绪-历史.jsonl")') && EXT.includes("appendEmotionHistory(state, kind)") && EXT.includes("fast: state.fast, slow: state.slow") && EXT.includes('persistEmotionState(next, "release")'))
+good("情绪：PAD 上报指令三轴独立、含负向锚点且强调负值不代表不好", (() => {
+  const fn = EXT.slice(EXT.indexOf("function padReportRules()"), EXT.indexOf("function structuredPromptBlock()"))
+  const st = EXT.slice(EXT.indexOf("function structuredPromptBlock()"), EXT.indexOf("function padOnlyPromptBlock()"))
+  const po = EXT.slice(EXT.indexOf("function padOnlyPromptBlock()"), EXT.indexOf("function moodTool("))
+  return fn.includes("每条最终回复都必须带完整的 <pad ...>...</pad>") && fn.includes("不要写成 [pad]") && fn.includes("三轴各自独立判断") && fn.includes("±0.05 小幅、±0.15 中幅、±0.25 强") && fn.includes("多数回合不超过 0.1") && fn.includes("负值只表示方向") && fn.includes("不代表不好") && fn.includes("被否定/冷落/无聊/被冒犯 → −") && fn.includes("兴奋/紧张/被戳中/来劲 → +") && fn.includes("被牵着走/被命令/顺从/没把握 → −") && fn.includes("用户吩咐做琐事 → p=0.00 a=-0.05 d=-0.08") && fn.includes("p=0.03 a=-0.10 d=0.00") && !fn.includes("以 <pad ...>...</pad> 结尾") && st.includes("...padReportRules()") && po.includes("...padReportRules()") && st.includes("<pad> 只能放在 <inner> 里一次") && po.includes("最后检查一遍")
+})())
 good("情绪：张力模型只把偏移加到快层、释放只打快层", EXT.includes("applyPadDelta(loaded.state, delta)") && EXT.includes("releasePadState(loaded.state, now)") && EXT.includes("背景心情保留"))
-good("情绪：lwboard 暴露 /api/emotion 轨迹接口与 45 个情绪坐标", LWBOARD.includes('url.pathname === "/api/emotion"') && LWBOARD.includes("buildPadSeries(events") && LWBOARD.includes('join(WORLD, "identity", "情绪-历史.jsonl")') && LWBOARD.includes("points: series.points") && LWBOARD.includes("PAD_EMOTION_LABELS") && LWBOARD.includes("labels: PAD_EMOTION_LABELS"))
+good("情绪：lwboard 暴露 /api/emotion 轨迹接口与 ALMA 24 个情绪坐标", LWBOARD.includes('url.pathname === "/api/emotion"') && LWBOARD.includes("buildPadSeries(events") && LWBOARD.includes('join(WORLD, "identity", "情绪-历史.jsonl")') && LWBOARD.includes("points: series.points") && LWBOARD.includes("PAD_EMOTION_LABELS") && LWBOARD.includes("labels: PAD_EMOTION_LABELS"))
 good("看板：此刻模块用 PAD 三维图替换短期印象", BOARD.includes('id="pad-chart"') && BOARD.includes('id="pad-range"') && BOARD.includes("padProject") && BOARD.includes("/api/emotion?hours=") && BOARD.includes("renderEmotionSnapshot") && !BOARD.includes('id="now-imps"') && !BOARD.includes("loadNowImps"))
 good("看板：此刻展示背景慢层（文案/状态条刻度/三维虚线）", BOARD.includes('id="now-mood-bg"') && BOARD.includes('id="pad-p-slow"') && BOARD.includes("背景慢层") && BOARD.includes("slowPts") && BOARD.includes("慢层 P/A/D"))
 good("看板：三维图有请求乱序/悬停刷新保护与不可见暂停", BOARD.includes("padReqSeq") && BOARD.includes("if (seq !== padReqSeq || reqHours !== PAD_VIEW.hours) return") && BOARD.includes("setPadHover(null)") && BOARD.includes("x.pt === padHover.pt") && BOARD.includes("IntersectionObserver"))
@@ -315,16 +333,16 @@ good("看板：三维图无边框渐变融合/细虚线轨迹/聚焦慢层/情�
     BOARD.includes("padDashRuns") && BOARD.includes("const BUCKETS = 14") && BOARD.includes("dash: 3.4") && BOARD.includes("dash: 4.2") && BOARD.includes("pad-legend-field")
 })())
 
-good("情绪：情绪场半径按最近邻情绪中心的一半（开心→期待 ≈0.296 / 0.148）", (() => {
-  const happy = PAD_EMOTION_LABELS.find((e) => e.label === "开心")
-  if (!happy) return false
+good("情绪：情绪场半径按最近邻情绪中心的一半（满足→自豪 ≈0.30 / 0.15）", (() => {
+  const anchor = PAD_EMOTION_LABELS.find((e) => e.label === "满足")
+  if (!anchor) return false
   let nn = Infinity, nl = ""
   for (const e of PAD_EMOTION_LABELS) {
-    if (e === happy) continue
-    const d = Math.hypot(e.p - happy.p, e.a - happy.a, e.d - happy.d)
+    if (e === anchor) continue
+    const d = Math.hypot(e.p - anchor.p, e.a - anchor.a, e.d - anchor.d)
     if (d < nn) { nn = d; nl = e.label }
   }
-  return nl === "期待" && Math.abs(nn - 0.2958) < 0.002 && Math.abs(nn / 2 - 0.1479) < 0.001
+  return nl === "自豪" && Math.abs(nn - 0.30) < 0.002 && Math.abs(nn / 2 - 0.15) < 0.001
 })())
 
 // —— 系统提示词源码断言 ——
@@ -372,12 +390,12 @@ try {
   const emoFile = join(identity, "情绪.json")
   writeFileSync(emoFile, JSON.stringify({ version: 2, pad: { p: 0.5, a: 0.82, d: 0.1 }, updatedAt: new Date(now).toISOString(), lastReleaseAt: null, releaseCount: 0 }, null, 2))
   const warn80 = await get("/api/overview")
-  good("概览情绪：80% 显示标签+沉沦提示", String(warn80.mood).includes("兴奋") && String(warn80.mood).includes(PAD_WARN_TEXT), JSON.stringify(warn80.mood))
+  good("概览情绪：80% 显示标签+沉沦提示", String(warn80.mood).includes("满足") && String(warn80.mood).includes(PAD_WARN_TEXT), JSON.stringify(warn80.mood))
 
   writeFileSync(emoFile, JSON.stringify({ version: 2, pad: { p: 0.7, a: 0.92, d: 0.2 }, updatedAt: new Date(now).toISOString(), lastReleaseAt: null, releaseCount: 0 }, null, 2))
   const crit = await get("/api/overview")
   good("概览情绪：90% 显示临界提示", String(crit.mood).includes(PAD_CRITICAL_TEXT), JSON.stringify(crit.mood))
-  good("概览情绪：结构化快照含快慢两层/阈值/提示", crit.emotion?.state?.label === "兴奋" && crit.emotion.state.percent >= 90 && crit.emotion.state.warning === PAD_CRITICAL_TEXT && typeof crit.emotion.state.pad?.p === "number" && typeof crit.emotion.state.slow?.p === "number" && typeof crit.emotion.state.slowLabel === "string", JSON.stringify(crit.emotion).slice(0, 260))
+  good("概览情绪：结构化快照含快慢两层/阈值/提示", crit.emotion?.state?.label === "满足" && crit.emotion.state.percent >= 90 && crit.emotion.state.warning === PAD_CRITICAL_TEXT && typeof crit.emotion.state.pad?.p === "number" && typeof crit.emotion.state.slow?.p === "number" && typeof crit.emotion.state.slowLabel === "string", JSON.stringify(crit.emotion).slice(0, 260))
 
   const historyFile = join(identity, "情绪-历史.jsonl")
   writeFileSync(historyFile, [
@@ -387,7 +405,7 @@ try {
   ].join("\n") + "\n")
   const emo = await get("/api/emotion?hours=24")
   const emo1 = await get("/api/emotion?hours=1")
-  good("情绪接口：返回当前状态 + 两层三维轨迹点", emo.ok === true && emo.hasData === true && emo.points?.length > 5 && emo.points.some((x) => x.ev) && emo.points.some((x) => x.kind === "release") && emo.points.every((x) => typeof x.label === "string" && typeof x.sLabel === "string" && typeof x.p === "number" && typeof x.sp === "number") && emo.range?.hours === 24 && emo.fastHalfLifeMinutes === 3.5 && emo.slowHalfLifeMinutes === 120 && Array.isArray(emo.labels) && emo.labels.length === 45 && emo.labels.some((x) => x.label === "开心" && typeof x.p === "number" && typeof x.a === "number" && typeof x.d === "number"), JSON.stringify(emo).slice(0, 260))
+  good("情绪接口：返回当前状态 + 两层三维轨迹点", emo.ok === true && emo.hasData === true && emo.points?.length > 5 && emo.points.some((x) => x.ev) && emo.points.some((x) => x.kind === "release") && emo.points.every((x) => typeof x.label === "string" && typeof x.sLabel === "string" && typeof x.p === "number" && typeof x.sp === "number") && emo.range?.hours === 24 && emo.fastHalfLifeMinutes === 3.5 && emo.slowHalfLifeMinutes === 120 && Array.isArray(emo.labels) && emo.labels.length === 24 && emo.labels.some((x) => x.label === "满足" && x.p === 0.6 && typeof x.a === "number" && typeof x.d === "number"), JSON.stringify(emo).slice(0, 260))
   good("情绪接口：时间范围可切换", emo1.range?.hours === 1 && emo1.points.length > 0 && emo1.points[0].t !== emo.points[0].t, JSON.stringify(emo1.range))
   const badHours = await get("/api/emotion?hours=abc")
   const zeroHours = await get("/api/emotion?hours=0")

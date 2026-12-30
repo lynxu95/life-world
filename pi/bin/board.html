@@ -1236,7 +1236,7 @@ section.now{border-radius:32px 32px 32px 12px}
                 <div class="pad-legend">
                   <span class="pad-legend-line"><i></i>快层轨迹</span>
                   <span class="pad-legend-slow"><i></i>慢层轨迹</span>
-                  <span class="pad-legend-field" title="当前情绪在 45 个情绪坐标中的局部场域（半径取到最近邻情绪中心的一半）"><i></i>情绪场</span>
+                  <span class="pad-legend-field" title="当前情绪在 ALMA 24 个情绪坐标中的局部场域（半径取到最近邻情绪中心的一半）"><i></i>情绪场</span>
                   <span class="pad-legend-release"><i></i>释放</span>
                   <span class="pad-legend-warn"><i></i>80% 阈值场</span>
                 </div>
@@ -2950,7 +2950,7 @@ function drawPadChart(ts = performance.now()) {
     const curF = rawPts[rawPts.length - 1]
     const fx = (Number(curF.p) || 0) / R, fy = (Number(curF.a) || 0) / R, fz = (Number(curF.d) || 0) / R
     const Fc = P({ p: fx, a: fy, d: fz })
-    // 情绪场半径：取当前情绪标签到最近邻情绪中心距离的一半 —— 45 个情绪把 PAD 空间切得很细，
+    // 情绪场半径：取当前情绪标签到最近邻情绪中心距离的一半 —— ALMA 24 个情绪把 PAD 空间分区，
     // 每个情绪的场域只是自己那一小格，不随强度膨胀（旧接口没有标签表时退回固定小场域）
     const curLabel = String(curF.label || "").trim()
     const labels = Array.isArray(PAD_VIEW.labels) ? PAD_VIEW.labels : []

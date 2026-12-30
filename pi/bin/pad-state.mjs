@@ -144,59 +144,35 @@ export function padReleaseCooldownRemaining(state, now = Date.now()) {
   return Math.max(0, PAD_RELEASE_COOLDOWN_MS - (now - last))
 }
 
-// PAD 情绪词坐标表：8 个象限的经典 PAD 情绪（Mehrabian） + 常用细分情绪词。
-// 坐标是 [-1,1] 的 P/A/D 中心点；周围按最近邻匹配，强度另由 level 表示。
+// PAD 情绪词坐标表：严格采用 ALMA 模型的 24 个 OCC 情绪及其 PAD 坐标
+// （Gebhard 2005, "ALMA – A Layered Model of Affect", Table 2: Mapping of OCC emotions into PAD space）。
+// 坐标是 [-1,1] 的 P/A/D 绝对中心点；按固定锚点最近邻匹配，强度另由 level 表示。
+// 注：ALMA 原表中 痛苦/怜悯、懊悔/羞愧 坐标相同，最近邻只会命中先出现的那个。
 export const PAD_EMOTION_LABELS = [
-  // +P +A（愉悦 · 高唤醒）
-  { label: "开心", p: 0.55, a: 0.30, d: 0.20 },
-  { label: "兴奋", p: 0.50, a: 0.75, d: 0.20 },
-  { label: "得意", p: 0.50, a: 0.45, d: 0.65 },
-  { label: "自豪", p: 0.55, a: 0.25, d: 0.60 },
-  { label: "期待", p: 0.40, a: 0.55, d: 0.15 },
-  { label: "好奇", p: 0.18, a: 0.60, d: 0.02 },
-  { label: "惊喜", p: 0.55, a: 0.70, d: -0.15 },
-  { label: "感动", p: 0.55, a: 0.35, d: -0.15 },
-  { label: "依赖", p: 0.45, a: 0.25, d: -0.50 },
-  { label: "思念", p: 0.25, a: 0.15, d: -0.35 },
-  // +P -A（愉悦 · 低唤醒）
-  { label: "满足", p: 0.55, a: -0.15, d: 0.35 },
-  { label: "放松", p: 0.45, a: -0.45, d: 0.15 },
-  { label: "安心", p: 0.35, a: -0.25, d: 0.20 },
-  { label: "温柔", p: 0.45, a: -0.15, d: -0.30 },
-  // -P +A（不悦 · 高唤醒）
-  { label: "生气", p: -0.55, a: 0.65, d: 0.45 },
-  { label: "愤怒", p: -0.72, a: 0.82, d: 0.58 },
-  { label: "烦躁", p: -0.40, a: 0.45, d: 0.20 },
-  { label: "厌恶", p: -0.65, a: 0.30, d: 0.30 },
-  { label: "轻蔑", p: -0.45, a: 0.15, d: 0.55 },
-  { label: "嫉妒", p: -0.60, a: 0.30, d: -0.20 },
-  { label: "焦虑", p: -0.35, a: 0.65, d: -0.45 },
-  { label: "紧张", p: -0.20, a: 0.65, d: -0.25 },
-  { label: "害怕", p: -0.55, a: 0.75, d: -0.60 },
-  { label: "不安", p: -0.20, a: 0.35, d: -0.45 },
-  { label: "委屈", p: -0.45, a: 0.15, d: -0.40 },
-  { label: "羞耻", p: -0.50, a: 0.35, d: -0.55 },
-  { label: "愧疚", p: -0.40, a: 0.20, d: -0.15 },
-  // -P -A（不悦 · 低唤醒）
-  { label: "难过", p: -0.55, a: -0.35, d: -0.35 },
-  { label: "悲伤", p: -0.70, a: -0.45, d: -0.50 },
-  { label: "低落", p: -0.40, a: -0.45, d: -0.25 },
-  { label: "失望", p: -0.55, a: -0.08, d: -0.12 },
-  { label: "孤独", p: -0.55, a: -0.10, d: -0.45 },
-  { label: "无助", p: -0.35, a: -0.05, d: -0.60 },
-  { label: "厌倦", p: -0.30, a: -0.40, d: -0.05 },
-  { label: "无聊", p: -0.20, a: -0.55, d: 0.05 },
-  { label: "疲惫", p: -0.20, a: -0.50, d: -0.25 },
-  { label: "麻木", p: -0.25, a: -0.35, d: 0.15 },
-  { label: "冷漠", p: -0.10, a: -0.30, d: 0.35 },
-  // 中性 P（唤醒 / 掌控主导）
-  { label: "专注", p: 0.10, a: 0.40, d: 0.35 },
-  { label: "警觉", p: 0.00, a: 0.65, d: 0.10 },
-  { label: "安静", p: 0.00, a: -0.45, d: 0.00 },
-  { label: "笃定", p: 0.15, a: 0.10, d: 0.55 },
-  { label: "迷茫", p: -0.10, a: 0.15, d: -0.45 },
-  { label: "害羞", p: 0.10, a: 0.35, d: -0.35 },
-  { label: "敬畏", p: 0.05, a: 0.60, d: -0.45 },
+  { label: "钦佩", p: 0.5, a: 0.3, d: -0.2 },       // Admiration
+  { label: "愤怒", p: -0.51, a: 0.59, d: 0.25 },    // Anger
+  { label: "反感", p: -0.4, a: 0.2, d: 0.1 },       // Disliking
+  { label: "失望", p: -0.3, a: 0.1, d: -0.4 },      // Disappointment
+  { label: "痛苦", p: -0.4, a: -0.2, d: -0.5 },     // Distress
+  { label: "恐惧", p: -0.64, a: 0.6, d: -0.43 },    // Fear
+  { label: "担忧成真", p: -0.5, a: -0.3, d: -0.7 }, // FearsConfirmed
+  { label: "幸灾乐祸", p: 0.3, a: -0.3, d: -0.1 },  // Gloating
+  { label: "满足", p: 0.6, a: 0.5, d: 0.4 },        // Gratification
+  { label: "感激", p: 0.4, a: 0.2, d: -0.3 },       // Gratitude
+  { label: "为他高兴", p: 0.4, a: 0.2, d: 0.2 },    // HappyFor
+  { label: "憎恨", p: -0.6, a: 0.6, d: 0.3 },       // Hate
+  { label: "希望", p: 0.2, a: 0.2, d: -0.1 },       // Hope
+  { label: "快乐", p: 0.4, a: 0.2, d: 0.1 },        // Joy
+  { label: "喜欢", p: 0.4, a: 0.16, d: -0.24 },     // Liking
+  { label: "爱", p: 0.3, a: 0.1, d: 0.2 },          // Love
+  { label: "怜悯", p: -0.4, a: -0.2, d: -0.5 },     // Pity
+  { label: "自豪", p: 0.4, a: 0.3, d: 0.3 },        // Pride
+  { label: "宽慰", p: 0.2, a: -0.3, d: 0.4 },       // Relief
+  { label: "懊悔", p: -0.3, a: 0.1, d: -0.6 },      // Remorse
+  { label: "责备", p: -0.3, a: -0.1, d: 0.4 },      // Reproach
+  { label: "怨恨", p: -0.2, a: -0.3, d: -0.2 },     // Resentment
+  { label: "满意", p: 0.3, a: -0.2, d: 0.4 },       // Satisfaction
+  { label: "羞愧", p: -0.3, a: 0.1, d: -0.6 },      // Shame
 ]
 
 export function padEmotion(pad) {
@@ -205,14 +181,12 @@ export function padEmotion(pad) {
   const percent = Math.round(intensity * 100)
   let label = "平静"
   if (intensity >= 0.15) {
-    // 连续最近邻：按当前强度等比缩放每个情绪中心点（最多缩到中心本身）。
-    // 弱强度时主要看情绪方向，强度上来后平滑过渡到绝对坐标，不在阈值处跳变。
+    // 固定锚点最近邻：直接按 ALMA 的 PAD 绝对坐标比距离，不随强度缩放中心。
+    // 这样低强度与高强度、同一方向的不同程度会落到不同情绪词，强度由 level 另表。
     let best = "平静"
     let bestDist = Infinity
     for (const e of PAD_EMOTION_LABELS) {
-      const eInt = Math.max(Math.abs(e.p), Math.abs(e.a), Math.abs(e.d))
-      const k = eInt > 0 ? Math.min(1, intensity / eInt) : 0
-      const dp = p - e.p * k, da = a - e.a * k, dd = d - e.d * k
+      const dp = p - e.p, da = a - e.a, dd = d - e.d
       const dist = dp * dp + da * da + dd * dd
       if (dist < bestDist) { bestDist = dist; best = e.label }
     }
