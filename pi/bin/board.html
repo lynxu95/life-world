@@ -275,7 +275,7 @@ section.now{
     var(--panel);
   border-color:color-mix(in oklab,var(--accent) 16%,var(--line));
 }
-.now-grid{display:grid;grid-template-columns:minmax(230px,.76fr) minmax(0,1.24fr);gap:24px;align-items:stretch;position:relative;z-index:1}
+.now-grid{display:grid;grid-template-columns:minmax(210px,.6fr) minmax(0,1.4fr);gap:22px;align-items:stretch;position:relative;z-index:1}
 .now-status{display:flex;flex-direction:column;gap:17px;min-width:0}
 .now-mood{min-width:0}
 .now-mood .k,.now-item .k,.pad-chart-head .k{font-size:10.5px;letter-spacing:.16em;color:var(--faint)}
@@ -285,6 +285,8 @@ section.now{
   text-shadow:0 0 38px var(--accent-soft),0 10px 28px rgba(0,0,0,.18);
 }
 .now-mood-meta{margin-top:7px;font-family:var(--mono);font-size:11.5px;color:var(--muted);letter-spacing:.04em;min-height:16px}
+.now-mood-bg{margin-top:5px;font-size:11.5px;color:var(--muted);letter-spacing:.03em;min-height:0}
+.now-mood-bg[hidden]{display:none}
 .now-warn{
   margin-top:10px;display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;
   border:1px solid color-mix(in oklab,var(--warn) 45%,var(--line));background:var(--warn-soft);
@@ -305,27 +307,56 @@ section.now{
 .pad-track{position:relative;height:6px;border-radius:999px;background:color-mix(in oklab,var(--line) 68%,transparent)}
 .pad-track::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:color-mix(in oklab,var(--muted) 42%,transparent);opacity:.6}
 .pad-track > i{position:absolute;top:0;bottom:0;left:50%;width:0;border-radius:999px;background:var(--ax);box-shadow:0 0 12px -2px var(--ax);transition:left .6s cubic-bezier(.2,.8,.2,1),width .6s cubic-bezier(.2,.8,.2,1)}
+.pad-track > s{position:absolute;top:-2px;bottom:-2px;left:50%;width:2px;border-radius:1px;background:var(--ax);opacity:.55;transform:translateX(-50%);transition:left .6s cubic-bezier(.2,.8,.2,1)}
+.pad-model-note{display:grid;gap:6px;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel-soft);font-size:11px;line-height:1.55;color:var(--muted)}
+.pad-model-row{display:flex;align-items:flex-start;gap:7px}
+.pad-model-row i{width:6px;height:6px;border-radius:50%;margin-top:5px;flex:none;background:var(--accent);box-shadow:0 0 7px var(--accent);opacity:.85}
+.pad-model-row.slow i{background:var(--brass);box-shadow:0 0 7px var(--brass)}
+.pad-model-row b{color:var(--fg-2);font-weight:600;margin-right:4px}
 .now-meta{display:grid;grid-template-columns:1fr;gap:13px;margin-top:auto;padding-top:15px;border-top:1px solid var(--line)}
 .now-item{min-width:0}
 .now-item .v{font-size:12.5px;color:var(--fg-2);margin-top:4px;line-height:1.6;overflow-wrap:anywhere}
 #now-last{font-family:var(--mono);font-size:11.5px;color:var(--fg)}
 .now .sec-note{padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--panel-soft);color:var(--fg-2);font-size:11px}
 .now-chart{
-  display:flex;flex-direction:column;min-width:0;padding:15px 16px 10px;border-radius:20px;border:1px solid var(--line);
+  display:flex;flex-direction:column;min-width:0;padding:14px 16px 10px;border-radius:22px;
+  border:1px solid transparent;
   background:
-    radial-gradient(440px 240px at 82% 0%,var(--accent-soft),transparent 72%),
-    radial-gradient(320px 200px at 8% 100%,var(--glow-3),transparent 72%),
-    color-mix(in oklab,var(--panel-soft) 82%,transparent);
-  position:relative;overflow:hidden;
+    radial-gradient(540px 320px at 54% 48%,color-mix(in oklab,var(--accent) 10%,transparent),transparent 68%) padding-box,
+    radial-gradient(420px 260px at 90% 0%,var(--accent-soft),transparent 72%) padding-box,
+    radial-gradient(360px 240px at 6% 100%,var(--glow-3),transparent 74%) padding-box,
+    linear-gradient(140deg,color-mix(in oklab,var(--accent) 28%,transparent),transparent 38%,transparent 64%,color-mix(in oklab,var(--brass) 20%,transparent)) border-box;
+  position:relative;overflow:hidden;transition:inset .25s ease,border-radius .25s ease,box-shadow .25s ease;
 }
-.pad-chart-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:2px}
+.now-chart.expanded{
+  position:fixed;inset:18px;z-index:130;border-radius:24px;padding:18px 22px 14px;
+  background-color:color-mix(in oklab,var(--panel-solid) 95%,transparent);
+  backdrop-filter:blur(20px);
+  box-shadow:0 0 0 100vmax rgba(4,8,14,.58),0 40px 120px rgba(0,0,0,.5);
+}
+body.pad-expanded{overflow:hidden;overscroll-behavior:contain}
+.now-chart.expanded .pad-canvas-wrap{min-height:0;flex:1}
+.pad-chart-placeholder{min-width:0}
+.pad-chart-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:2px;flex-wrap:wrap}
 .pad-chart-sub{font-size:11.5px;color:var(--muted);margin-top:4px}
+.pad-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .pad-range{display:inline-flex;padding:3px;gap:2px;border-radius:999px;border:1px solid var(--line);background:var(--panel-soft);flex:none}
 .pad-range button{border:1px solid transparent;background:transparent;color:var(--muted);font-size:10.5px;padding:4px 9px;border-radius:999px;line-height:1.2}
 .pad-range button:hover{color:var(--fg-2);background:var(--panel-soft)}
 .pad-range button.on{background:var(--accent-soft);color:var(--accent-strong);border-color:color-mix(in oklab,var(--accent) 28%,transparent);font-weight:600}
-.pad-canvas-wrap{position:relative;flex:1;min-height:292px;margin-top:2px}
+.pad-layers{display:inline-flex;padding:3px;gap:2px;border-radius:999px;border:1px solid var(--line);background:var(--panel-soft);flex:none}
+.pad-layer{--lc:var(--accent);border:1px solid transparent;background:transparent;color:var(--muted);font-size:10.5px;padding:4px 8px;border-radius:999px;line-height:1.2;display:inline-flex;align-items:center;gap:5px}
+.pad-layer[data-layer="slow"]{--lc:var(--brass)}
+.pad-layer i{width:6px;height:6px;border-radius:50%;background:var(--lc);box-shadow:0 0 7px var(--lc);opacity:.38;transition:opacity .2s,box-shadow .2s;flex:none}
+.pad-layer:hover{color:var(--fg-2)}
+.pad-layer.on{background:color-mix(in oklab,var(--lc) 14%,transparent);color:var(--fg);border-color:color-mix(in oklab,var(--lc) 32%,transparent);font-weight:600}
+.pad-layer.on i{opacity:1}
+.pad-tool-btn{width:27px;height:27px;padding:0;border-radius:9px;border:1px solid var(--line-strong);background:var(--panel-soft);color:var(--fg-2);font-size:14px;line-height:1;display:inline-grid;place-items:center;flex:none}
+.pad-tool-btn:hover{color:var(--accent-strong);border-color:color-mix(in oklab,var(--accent) 45%,var(--line));background:var(--accent-soft)}
+.pad-tool-btn[aria-pressed="true"]{color:var(--accent-strong);border-color:color-mix(in oklab,var(--accent) 42%,var(--line));background:var(--accent-soft)}
+.pad-canvas-wrap{position:relative;flex:1;min-height:356px;margin-top:2px}
 #pad-chart{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:pan-y;outline:none}
+#pad-chart:focus-visible{outline:2px solid color-mix(in oklab,var(--accent) 55%,transparent);outline-offset:2px;border-radius:12px}
 #pad-chart.dragging{cursor:grabbing}
 .pad-tip{
   position:absolute;z-index:3;pointer-events:none;min-width:124px;padding:8px 10px;border-radius:10px;
@@ -339,12 +370,13 @@ section.now{
 .pad-empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--muted);font-size:12px;pointer-events:none;padding:24px}
 .pad-empty[hidden]{display:none}
 .pad-hint{position:absolute;right:2px;bottom:0;font-size:10px;color:var(--faint);opacity:.75;pointer-events:none}
-.pad-legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:5px;font-size:10.5px;color:var(--muted)}
+.pad-legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:4px;font-size:10.5px;color:var(--muted)}
 .pad-legend span{display:inline-flex;align-items:center;gap:6px}
 .pad-legend i{width:7px;height:7px;border-radius:50%;background:var(--c,var(--accent));box-shadow:0 0 8px var(--c,var(--accent));flex:none}
-.pad-legend .pad-legend-line i{width:20px;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--accent));box-shadow:none}
+.pad-legend .pad-legend-line i{width:22px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--violet),var(--accent),var(--accent-strong));box-shadow:none}
+.pad-legend .pad-legend-slow i{width:22px;height:0;border-radius:0;border-top:1.5px dashed var(--brass);background:none;box-shadow:none}
 .pad-legend .pad-legend-release i{border-radius:2px;transform:rotate(45deg);background:var(--brass);box-shadow:0 0 8px var(--brass)}
-.pad-legend .pad-legend-warn i{border-radius:1px;background:transparent;border:1px dashed var(--warn);box-shadow:none;transform:rotate(45deg)}
+.pad-legend .pad-legend-warn i{border-radius:50%;background:transparent;border:1px dashed var(--warn);box-shadow:none}
 .imp-tag{display:inline-block;font-size:10px;padding:1px 6px;margin-right:6px;border-radius:5px;background:var(--violet-soft);color:var(--violet)}
 
 /* —— 会话与子代理 —— */
@@ -999,7 +1031,9 @@ section.now{border-radius:32px 32px 32px 12px}
   .now-status{grid-template-columns:1fr;gap:16px}
   .now-meta{grid-template-columns:1fr 1fr;padding-top:13px;border-top:1px solid var(--line)}
   .now-chart{padding:13px 12px 9px;min-height:0}
-  .pad-canvas-wrap{min-height:236px}
+  .now-chart.expanded{inset:10px;padding:12px 10px 8px;border-radius:18px}
+  .pad-canvas-wrap{min-height:276px}
+  .pad-tools{gap:5px}
   .sched-summary{grid-template-columns:1fr 1fr;padding:16px 18px}
   .ss-date{grid-column:1 / -1;border-bottom:1px solid var(--line);padding-bottom:10px}
   .ss-item{padding-left:0;border-left:0}
@@ -1135,52 +1169,63 @@ section.now{border-radius:32px 32px 32px 12px}
                   <div class="k">当前情绪</div>
                   <div class="v" id="now-mood">…</div>
                   <div class="now-mood-meta" id="now-mood-meta"></div>
+                  <div class="now-mood-bg" id="now-mood-bg" hidden></div>
                   <div class="now-warn" id="now-warn" hidden></div>
                 </div>
                 <div class="pad-bars" aria-label="PAD 情绪状态">
                   <div class="pad-bar" data-axis="p">
                     <div class="pad-bar-head"><b>P 愉悦</b><span class="v" id="pad-p">+0.00</span></div>
-                    <div class="pad-track"><i id="pad-p-fill"></i></div>
+                    <div class="pad-track"><i id="pad-p-fill"></i><s id="pad-p-slow"></s></div>
                   </div>
                   <div class="pad-bar" data-axis="a">
                     <div class="pad-bar-head"><b>A 唤醒</b><span class="v" id="pad-a">+0.00</span></div>
-                    <div class="pad-track"><i id="pad-a-fill"></i></div>
+                    <div class="pad-track"><i id="pad-a-fill"></i><s id="pad-a-slow"></s></div>
                   </div>
                   <div class="pad-bar" data-axis="d">
                     <div class="pad-bar-head"><b>D 掌控</b><span class="v" id="pad-d">+0.00</span></div>
-                    <div class="pad-track"><i id="pad-d-fill"></i></div>
+                    <div class="pad-track"><i id="pad-d-fill"></i><s id="pad-d-slow"></s></div>
                   </div>
+                </div>
+                <div class="pad-model-note" aria-label="快慢两层说明">
+                  <div class="pad-model-row"><i></i><span><b>快层</b>当前心情，被张力拉向慢层，约 15 分钟对齐</span></div>
+                  <div class="pad-model-row slow"><i></i><span><b>慢层</b>背景底色，缓慢回落，约 8 小时回到基准</span></div>
                 </div>
                 <div class="now-meta">
                   <div class="now-item"><div class="k">最后互动</div><div class="v" id="now-last">…</div></div>
                   <div class="now-item"><div class="k">会话</div><div class="v" id="now-sessions">…</div></div>
                 </div>
               </div>
-              <div class="now-chart">
+              <div class="now-chart" id="now-chart">
                 <div class="pad-chart-head">
                   <div>
                     <div class="k">情绪轨迹</div>
-                    <div class="pad-chart-sub" id="pad-chart-sub">PAD 三维轨迹 · 近 24 小时</div>
+                    <div class="pad-chart-sub" id="pad-chart-sub">PAD 空间 · 近 24 小时</div>
                   </div>
-                  <div class="pad-range" id="pad-range" role="group" aria-label="时间范围">
-                    <button type="button" data-hours="1">1h</button>
-                    <button type="button" data-hours="6">6h</button>
-                    <button type="button" data-hours="24" class="on">24h</button>
+                  <div class="pad-tools">
+                    <div class="pad-range" id="pad-range" role="group" aria-label="时间范围">
+                      <button type="button" data-hours="1" aria-pressed="false">1h</button>
+                      <button type="button" data-hours="6" aria-pressed="false">6h</button>
+                      <button type="button" data-hours="24" class="on" aria-pressed="true">24h</button>
+                    </div>
+                    <div class="pad-layers" id="pad-layers" role="group" aria-label="显示图层">
+                      <button type="button" class="pad-layer on" data-layer="fast" aria-pressed="true"><i></i>快层</button>
+                      <button type="button" class="pad-layer on" data-layer="slow" aria-pressed="true"><i></i>慢层</button>
+                    </div>
+                    <button type="button" class="pad-tool-btn" id="pad-reset" title="重置视角" aria-label="重置视角">↺</button>
+                    <button type="button" class="pad-tool-btn" id="pad-expand" title="放大查看" aria-label="放大查看" aria-pressed="false">⤢</button>
                   </div>
                 </div>
                 <div class="pad-canvas-wrap">
-                  <canvas id="pad-chart" aria-label="PAD 情绪三维轨迹图"></canvas>
+                  <canvas id="pad-chart" tabindex="0" aria-label="PAD 情绪三维轨迹图（方向键切换数据点）"></canvas>
                   <div class="pad-tip" id="pad-tip" hidden></div>
                   <div class="pad-empty" id="pad-empty" hidden>还没有情绪轨迹<br>聊几句后会开始记录</div>
-                  <div class="pad-hint">拖动旋转 · 滚轮缩放</div>
+                  <div class="pad-hint">拖动旋转 · 滚轮缩放 · 双击复位</div>
                 </div>
                 <div class="pad-legend">
-                  <span><i style="--c:var(--accent)"></i>P 愉悦</span>
-                  <span><i style="--c:var(--brass)"></i>A 唤醒</span>
-                  <span><i style="--c:var(--violet)"></i>D 掌控</span>
-                  <span class="pad-legend-line"><i></i>情绪轨迹</span>
+                  <span class="pad-legend-line"><i></i>快层轨迹</span>
+                  <span class="pad-legend-slow"><i></i>慢层轨迹</span>
                   <span class="pad-legend-release"><i></i>释放</span>
-                  <span class="pad-legend-warn"><i></i>80% 阈值</span>
+                  <span class="pad-legend-warn"><i></i>80% 阈值场</span>
                 </div>
               </div>
             </div>
@@ -2578,6 +2623,17 @@ function renderEmotionSnapshot(em) {
       fill.style.left = `${v >= 0 ? 50 : 50 - w}%`
       fill.style.width = `${w}%`
     }
+    const slow = $(`pad-${key}-slow`)
+    if (slow) {
+      const sv = Math.max(-1, Math.min(1, Number(st.slow && st.slow[key]) || 0))
+      slow.style.left = `${50 + sv * 50}%`
+    }
+  }
+  const bgEl = $("now-mood-bg")
+  if (bgEl) {
+    const slowText = String(st.slowLabel || "")
+    bgEl.hidden = !slowText
+    bgEl.textContent = slowText ? `背景心情：${slowText}` : ""
   }
 }
 function renderNow(d) {
@@ -2589,6 +2645,8 @@ function renderNow(d) {
     $("now-mood").textContent = d.mood || "平静"
     const metaEl = $("now-mood-meta")
     if (metaEl) metaEl.textContent = ""
+    const bgEl = $("now-mood-bg")
+    if (bgEl) { bgEl.textContent = ""; bgEl.hidden = true }
   }
   const list = Array.isArray(d.sessions) ? d.sessions : []
   if (!list.length) {
@@ -2602,7 +2660,13 @@ function renderNow(d) {
 }
 
 /* —— PAD 三维轨迹图（Canvas 2D 投影） —— */
-const PAD_VIEW = { hours: 24, points: [], hasData: false, halfLifeMs: 30 * 60_000, offset: 0 }
+const PAD_VIEW = { hours: 24, points: [], hasData: false }
+const PAD_LAYERS = { fast: true, slow: true }
+try {
+  PAD_LAYERS.fast = localStorage.getItem("lw-pad-fast") !== "0"
+  PAD_LAYERS.slow = localStorage.getItem("lw-pad-slow") !== "0"
+} catch { /* ignore */ }
+let padExpanded = false
 let padCanvas = null
 let padCtx = null
 let padPalette = null
@@ -2675,18 +2739,31 @@ function padProject(pt, cx, cy, scale, yaw, pitch) {
   const z2 = y * sp + z1 * cp
   return { x: cx + x1 * scale, y: cy - y2 * scale, depth: z2 }
 }
-function padLivePoints() {
-  const pts = PAD_VIEW.points
-  if (!Array.isArray(pts) || !pts.length) return []
-  const last = pts[pts.length - 1]
-  const lastT = Date.parse(last.t)
-  if (!Number.isFinite(lastT)) return pts
-  const now = Date.now() + (PAD_VIEW.offset || 0)
-  if (now - lastT > 800) {
-    const f = Math.pow(0.5, (now - lastT) / PAD_VIEW.halfLifeMs)
-    return [...pts, { t: new Date(now).toISOString(), p: last.p * f, a: last.a * f, d: last.d * f, label: last.label, live: true }]
-  }
-  return pts
+function padStrokePath(ctx, pts, color, alpha, width, dash = null, shadow = null) {
+  if (!pts || pts.length < 2) return
+  ctx.save()
+  ctx.lineJoin = "round"
+  ctx.lineCap = "round"
+  ctx.beginPath()
+  pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)))
+  ctx.strokeStyle = padRgba(color, alpha)
+  ctx.lineWidth = width
+  if (dash) ctx.setLineDash(dash)
+  if (shadow) { ctx.shadowColor = padRgba(shadow.color, shadow.alpha); ctx.shadowBlur = shadow.blur }
+  ctx.stroke()
+  ctx.restore()
+}
+function padGlowDot(ctx, x, y, r, color, alpha = 1) {
+  ctx.save()
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+  g.addColorStop(0, padRgba(color, alpha))
+  g.addColorStop(0.45, padRgba(color, alpha * 0.4))
+  g.addColorStop(1, padRgba(color, 0))
+  ctx.fillStyle = g
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
 }
 function drawPadChart(ts = performance.now()) {
   if (!padCanvas || !padCtx) return
@@ -2699,275 +2776,466 @@ function drawPadChart(ts = performance.now()) {
   const sway = padReducedMotion ? 0 : Math.sin(ts / 14000) * 0.08
   const yaw = padYaw + sway
   const pitch = padPitch
-  const rawPts = padLivePoints()
+  const rawPts = Array.isArray(PAD_VIEW.points) ? PAD_VIEW.points : []
+  const showFast = !!PAD_LAYERS.fast
+  const showSlow = !!PAD_LAYERS.slow
   let maxAbs = 0
-  for (const q of rawPts) maxAbs = Math.max(maxAbs, Math.abs(q.p) || 0, Math.abs(q.a) || 0, Math.abs(q.d) || 0)
-  // 坐标范围至少盖住 80% 阈值；数据较大时按数据放大一点，轨迹更清晰
+  for (const q of rawPts) {
+    maxAbs = Math.max(
+      maxAbs,
+      Math.abs(q.p) || 0, Math.abs(q.a) || 0, Math.abs(q.d) || 0,
+      Math.abs(q.sp) || 0, Math.abs(q.sa) || 0, Math.abs(q.sd) || 0,
+    )
+  }
+  // 坐标范围至少盖住 80% 阈值；数据较大时按数据放大一点
   const R = Math.min(1, Math.max(0.8, maxAbs * 1.1))
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-  for (const px of [-1, 1]) for (const py of [-1, 1]) for (const pz of [-1, 1]) {
-    const q = padProject({ p: px, a: py, d: pz }, 0, 0, 1, yaw, pitch)
+  const gk = p.light ? 1.55 : 1
+  // 自适应包围盒：球面 + 地面外环(1.12) + 轴标签(1.17)，避免任何视角/尺寸下被画布裁切
+  const anchors = []
+  for (const d of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) anchors.push({ p: d[0] * 1.17, a: d[1] * 1.17, d: d[2] * 1.17 })
+  for (let i = 0; i < 24; i++) { const t = (i / 24) * Math.PI * 2; anchors.push({ p: Math.cos(t) * 1.12, a: -1, d: Math.sin(t) * 1.12 }) }
+  let minX = -1, maxX = 1, minY = -1, maxY = 1
+  for (const a of anchors) {
+    const q = padProject(a, 0, 0, 1, yaw, pitch)
     if (q.x < minX) minX = q.x
     if (q.x > maxX) maxX = q.x
     if (q.y < minY) minY = q.y
     if (q.y > maxY) maxY = q.y
   }
-  const marginX = 30, marginY = 24
-  const scale = Math.min(
-    (w - marginX * 2) / Math.max(0.01, maxX - minX),
-    (h - marginY * 2) / Math.max(0.01, maxY - minY),
-  ) * padZoom
+  const marginX = 40, marginY = 14
+  const scale = Math.max(40, Math.min(
+    (w - marginX * 2) / Math.max(0.1, maxX - minX),
+    (h - marginY * 2) / Math.max(0.1, maxY - minY),
+  )) * padZoom
   const cx = w / 2 - ((minX + maxX) / 2) * scale
   const cy = h / 2 - ((minY + maxY) / 2) * scale
   const P = (pt) => padProject(pt, cx, cy, scale, yaw, pitch)
-  const D = (pt) => P({ p: (Number(pt.p) || 0) / R, a: (Number(pt.a) || 0) / R, d: (Number(pt.d) || 0) / R })
-  const line = (a, b, color, alpha, width = 1, dash = null) => {
-    const pa = P(a), pb = P(b)
+  const LF = (q) => P({ p: (Number(q.p) || 0) / R, a: (Number(q.a) || 0) / R, d: (Number(q.d) || 0) / R })
+  const LS = (q) => P({ p: (Number(q.sp) || 0) / R, a: (Number(q.sa) || 0) / R, d: (Number(q.sd) || 0) / R })
+  const O = P({ p: 0, a: 0, d: 0 })
+
+  // 背景能量光晕（无边框，融入面板）
+  ctx.save()
+  const bg = ctx.createRadialGradient(cx, cy, scale * 0.06, cx, cy, scale * 1.6)
+  bg.addColorStop(0, padRgba(p.accent, p.light ? 0.05 : 0.085))
+  bg.addColorStop(0.42, padRgba(p.violet, p.light ? 0.025 : 0.045))
+  bg.addColorStop(1, "rgba(0,0,0,0)")
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, w, h)
+  ctx.restore()
+
+  // 球面经纬线（替代硬方框；低对比渐隐）
+  const sphereGuides = []
+  for (const lat of [-0.72, -0.38, 0, 0.38, 0.72]) {
+    const rr = Math.sqrt(Math.max(0, 1 - lat * lat))
+    const pts = []
+    for (let i = 0; i <= 44; i++) {
+      const t = (i / 44) * Math.PI * 2
+      pts.push(P({ p: Math.cos(t) * rr, a: lat, d: Math.sin(t) * rr }))
+    }
+    sphereGuides.push(pts)
+  }
+  for (const lon of [0, Math.PI / 6, Math.PI / 3, Math.PI / 2, (2 * Math.PI) / 3, (5 * Math.PI) / 6]) {
+    const pts = []
+    for (let i = 0; i <= 48; i++) {
+      const t = (i / 48) * Math.PI * 2
+      const cr = Math.cos(t)
+      pts.push(P({ p: cr * Math.cos(lon), a: Math.sin(t), d: cr * Math.sin(lon) }))
+    }
+    sphereGuides.push(pts)
+  }
+  for (const pts of sphereGuides) padStrokePath(ctx, pts, p.lineStrong, 0.065 * gk, 1)
+  // 地面同心环 + 刻度
+  for (const rad of [0.34, 0.67, 1.0]) {
+    const pts = []
+    for (let i = 0; i <= 60; i++) {
+      const t = (i / 60) * Math.PI * 2
+      pts.push(P({ p: Math.cos(t) * rad, a: -1, d: Math.sin(t) * rad }))
+    }
+    padStrokePath(ctx, pts, p.lineStrong, (rad === 1 ? 0.11 : 0.055) * gk, 1, rad === 1 ? [3, 5] : null)
+  }
+  for (let i = 0; i < 12; i++) {
+    const t = (i / 12) * Math.PI * 2
+    const pa = P({ p: Math.cos(t) * 1.02, a: -1, d: Math.sin(t) * 1.02 })
+    const pb = P({ p: Math.cos(t) * (i % 3 === 0 ? 1.12 : 1.07), a: -1, d: Math.sin(t) * (i % 3 === 0 ? 1.12 : 1.07) })
     ctx.save()
     ctx.beginPath()
     ctx.moveTo(pa.x, pa.y)
     ctx.lineTo(pb.x, pb.y)
-    ctx.strokeStyle = padRgba(color, alpha)
-    ctx.lineWidth = width
-    if (dash) ctx.setLineDash(dash)
-    ctx.stroke()
-    ctx.restore()
-  }
-  const face = (pts, fill, strokeAlpha) => {
-    ctx.save()
-    ctx.beginPath()
-    pts.forEach((pt, i) => { const q = P(pt); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y) })
-    ctx.closePath()
-    ctx.fillStyle = fill
-    ctx.fill()
-    ctx.strokeStyle = padRgba(p.lineStrong, strokeAlpha)
+    ctx.strokeStyle = padRgba(p.lineStrong, 0.22 * gk)
     ctx.lineWidth = 1
     ctx.stroke()
     ctx.restore()
   }
-  // 三个背光面：左墙 P=-1、右墙 D=-1、地面 A=-1
-  face([{ p: -1, a: -1, d: -1 }, { p: -1, a: 1, d: -1 }, { p: -1, a: 1, d: 1 }, { p: -1, a: -1, d: 1 }], padRgba(p.accent, 0.022), 0.14)
-  face([{ p: -1, a: -1, d: -1 }, { p: 1, a: -1, d: -1 }, { p: 1, a: 1, d: -1 }, { p: -1, a: 1, d: -1 }], padRgba(p.violet, 0.022), 0.14)
-  face([{ p: -1, a: -1, d: -1 }, { p: 1, a: -1, d: -1 }, { p: 1, a: -1, d: 1 }, { p: -1, a: -1, d: 1 }], padRgba(p.brass, 0.018), 0.14)
-  // 细网格（0.125 步长）+ 主网格（0.25 步长）；浅色主题下网格加一点对比
-  const gk = p.light ? 1.6 : 1
-  for (const v of [-0.875, -0.625, -0.375, -0.125, 0.125, 0.375, 0.625, 0.875]) {
-    line({ p: v, a: -1, d: -1 }, { p: v, a: -1, d: 1 }, p.lineStrong, 0.034 * gk, 1)
-    line({ p: -1, a: -1, d: v }, { p: 1, a: -1, d: v }, p.lineStrong, 0.034 * gk, 1)
-    line({ p: -1, a: v, d: -1 }, { p: -1, a: v, d: 1 }, p.lineStrong, 0.026 * gk, 1)
-    line({ p: -1, a: -1, d: v }, { p: -1, a: 1, d: v }, p.lineStrong, 0.026 * gk, 1)
-    line({ p: -1, a: v, d: -1 }, { p: 1, a: v, d: -1 }, p.lineStrong, 0.026 * gk, 1)
-    line({ p: v, a: -1, d: -1 }, { p: v, a: 1, d: -1 }, p.lineStrong, 0.026 * gk, 1)
+
+  // 80% 阈值边界：真实三维正象限阈值角（P/A/D 任一正向到 0.8 即触发释放提示）
+  const tTh = 0.8 / R
+  if (tTh > 0 && tTh <= 1.001) {
+    const v = [
+      { p: 0, a: 0, d: 0 }, { p: tTh, a: 0, d: 0 }, { p: tTh, a: tTh, d: 0 }, { p: 0, a: tTh, d: 0 },
+      { p: 0, a: 0, d: tTh }, { p: tTh, a: 0, d: tTh }, { p: tTh, a: tTh, d: tTh }, { p: 0, a: tTh, d: tTh },
+    ].map(P)
+    for (const f of [[1, 2, 6, 5], [3, 2, 6, 7], [4, 5, 6, 7]]) {
+      ctx.save()
+      ctx.beginPath()
+      f.forEach((idx, k) => (k ? ctx.lineTo(v[idx].x, v[idx].y) : ctx.moveTo(v[idx].x, v[idx].y)))
+      ctx.closePath()
+      ctx.fillStyle = padRgba(p.warn, p.light ? 0.018 : 0.026)
+      ctx.fill()
+      ctx.restore()
+    }
+    const edges = [[0, 1], [0, 3], [0, 4], [1, 2], [1, 5], [2, 3], [2, 6], [3, 7], [4, 5], [4, 7], [5, 6], [6, 7]]
+    ctx.save()
+    ctx.setLineDash([3, 5])
+    ctx.strokeStyle = padRgba(p.warn, 0.32)
+    ctx.lineWidth = 1
+    ctx.lineJoin = "round"
+    ctx.beginPath()
+    for (const [a, b] of edges) { ctx.moveTo(v[a].x, v[a].y); ctx.lineTo(v[b].x, v[b].y) }
+    ctx.stroke()
+    ctx.restore()
+    padGlowDot(ctx, v[6].x, v[6].y, 12, p.warn, 0.24)
+    ctx.save()
+    ctx.font = `600 9.5px ${p.sans}`
+    ctx.fillStyle = padRgba(p.warn, 0.85)
+    ctx.textAlign = "center"
+    ctx.textBaseline = "middle"
+    const lx = Math.max(18, Math.min(w - 18, v[6].x + 16))
+    const ly = Math.max(12, Math.min(h - 12, v[6].y - 12))
+    ctx.fillText("80%", lx, ly)
+    ctx.restore()
   }
-  for (const v of [-0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75]) {
-    line({ p: v, a: -1, d: -1 }, { p: v, a: -1, d: 1 }, p.lineStrong, 0.085 * gk, 1)
-    line({ p: -1, a: -1, d: v }, { p: 1, a: -1, d: v }, p.lineStrong, 0.085 * gk, 1)
-    line({ p: -1, a: v, d: -1 }, { p: -1, a: v, d: 1 }, p.lineStrong, 0.06 * gk, 1)
-    line({ p: -1, a: -1, d: v }, { p: -1, a: 1, d: v }, p.lineStrong, 0.06 * gk, 1)
-    line({ p: -1, a: v, d: -1 }, { p: 1, a: v, d: -1 }, p.lineStrong, 0.06 * gk, 1)
-    line({ p: v, a: -1, d: -1 }, { p: v, a: 1, d: -1 }, p.lineStrong, 0.06 * gk, 1)
-  }
-  for (const a of [-1, 1]) for (const b of [-1, 1]) {
-    line({ p: -1, a, d: b }, { p: 1, a, d: b }, p.fg2, 0.13, 1)
-    line({ p: a, a: -1, d: b }, { p: a, a: 1, d: b }, p.fg2, 0.13, 1)
-    line({ p: a, a: b, d: -1 }, { p: a, a: b, d: 1 }, p.fg2, 0.13, 1)
-  }
-  // 80% 阈值八面体（几何坐标按 R 归一化）
-  const r = 0.8 / R
-  const oct = {
-    xp: { p: r, a: 0, d: 0 }, xn: { p: -r, a: 0, d: 0 },
-    yp: { p: 0, a: r, d: 0 }, yn: { p: 0, a: -r, d: 0 },
-    zp: { p: 0, a: 0, d: r }, zn: { p: 0, a: 0, d: -r },
-  }
-  for (const [va, vb] of [["xp", "yp"], ["xp", "yn"], ["xp", "zp"], ["xp", "zn"], ["xn", "yp"], ["xn", "yn"], ["xn", "zp"], ["xn", "zn"], ["yp", "zp"], ["yp", "zn"], ["yn", "zp"], ["yn", "zn"]]) {
-    line(oct[va], oct[vb], p.warn, 0.2, 1, [3, 4])
-  }
-  // 三条坐标轴 + 刻度 + 箭头
-  line({ p: -1, a: 0, d: 0 }, { p: 1, a: 0, d: 0 }, p.accent, 0.72, 1.35)
-  line({ p: 0, a: -1, d: 0 }, { p: 0, a: 1, d: 0 }, p.brass, 0.72, 1.35)
-  line({ p: 0, a: 0, d: -1 }, { p: 0, a: 0, d: 1 }, p.violet, 0.72, 1.35)
-  for (const v of [-1, -0.5, 0, 0.5, 1]) {
-    line({ p: v, a: 0, d: -0.035 }, { p: v, a: 0, d: 0.035 }, p.accent, 0.55, 1)
-    line({ p: -0.035, a: v, d: 0 }, { p: 0.035, a: v, d: 0 }, p.brass, 0.55, 1)
-    line({ p: -0.035, a: 0, d: v }, { p: 0.035, a: 0, d: v }, p.violet, 0.55, 1)
-  }
-  const arrow = (end, back, color) => {
-    const p0 = P(back), p1 = P(end)
-    const dx = p1.x - p0.x, dy = p1.y - p0.y
+
+  // 三条渐变坐标轴 + 刻度 + 箭头 + 标签
+  const axes = [
+    { neg: { p: -1, a: 0, d: 0 }, pos: { p: 1, a: 0, d: 0 }, label: "P 愉悦", color: p.accent },
+    { neg: { p: 0, a: -1, d: 0 }, pos: { p: 0, a: 1, d: 0 }, label: "A 唤醒", color: p.brass },
+    { neg: { p: 0, a: 0, d: -1 }, pos: { p: 0, a: 0, d: 1 }, label: "D 掌控", color: p.violet },
+  ]
+  for (const ax of axes) {
+    const n = P(ax.neg), q = P(ax.pos)
+    const g = ctx.createLinearGradient(n.x, n.y, q.x, q.y)
+    g.addColorStop(0, padRgba(ax.color, 0))
+    g.addColorStop(0.2, padRgba(ax.color, 0.16))
+    g.addColorStop(0.55, padRgba(ax.color, 0.46))
+    g.addColorStop(0.86, padRgba(ax.color, 0.78))
+    g.addColorStop(1, padRgba(ax.color, 0.95))
+    ctx.save()
+    ctx.beginPath()
+    ctx.moveTo(n.x, n.y)
+    ctx.lineTo(q.x, q.y)
+    ctx.strokeStyle = g
+    ctx.lineWidth = 1.35
+    ctx.lineCap = "round"
+    ctx.stroke()
+    // 刻度
+    const dx = q.x - n.x, dy = q.y - n.y
     const len = Math.hypot(dx, dy) || 1
     const ux = dx / len, uy = dy / len
+    const px = -uy, py = ux
+    for (const t of [-1, -0.5, 0, 0.5, 1]) {
+      const x = n.x + dx * ((t + 1) / 2), y = n.y + dy * ((t + 1) / 2)
+      const half = t === 0 ? 3.2 : 2.2
+      ctx.beginPath()
+      ctx.moveTo(x - px * half, y - py * half)
+      ctx.lineTo(x + px * half, y + py * half)
+      ctx.strokeStyle = padRgba(ax.color, t === 0 ? 0.5 : 0.35)
+      ctx.lineWidth = 1
+      ctx.stroke()
+    }
+    // 箭头
     const size = 7, spread = 3.6
-    ctx.save()
-    ctx.strokeStyle = padRgba(color, 0.85)
-    ctx.lineWidth = 1.2
-    ctx.lineCap = "round"
     ctx.beginPath()
-    ctx.moveTo(p1.x - ux * size - uy * spread, p1.y - uy * size + ux * spread)
-    ctx.lineTo(p1.x, p1.y)
-    ctx.lineTo(p1.x - ux * size + uy * spread, p1.y - uy * size - ux * spread)
+    ctx.moveTo(q.x - ux * size - px * spread, q.y - uy * size - py * spread)
+    ctx.lineTo(q.x, q.y)
+    ctx.lineTo(q.x - ux * size + px * spread, q.y - uy * size + py * spread)
+    ctx.strokeStyle = padRgba(ax.color, 0.88)
+    ctx.lineWidth = 1.25
+    ctx.lineCap = "round"
     ctx.stroke()
     ctx.restore()
   }
-  arrow({ p: 1, a: 0, d: 0 }, { p: 0.86, a: 0, d: 0 }, p.accent)
-  arrow({ p: 0, a: 1, d: 0 }, { p: 0, a: 0.86, d: 0 }, p.brass)
-  arrow({ p: 0, a: 0, d: 1 }, { p: 0, a: 0, d: 0.86 }, p.violet)
-  const o = P({ p: 0, a: 0, d: 0 })
-  ctx.save()
-  ctx.fillStyle = padRgba(p.fg2, 0.35)
-  ctx.beginPath(); ctx.arc(o.x, o.y, 2, 0, Math.PI * 2); ctx.fill()
-  ctx.restore()
-  const axisLabel = (pt, text, color) => {
-    const q = P(pt)
-    const align = q.x > cx + 8 ? "left" : q.x < cx - 8 ? "right" : "center"
+  for (const ax of axes) {
+    const q = P({ p: ax.pos.p * 1.17, a: ax.pos.a * 1.17, d: ax.pos.d * 1.17 })
     ctx.save()
     ctx.font = `600 10.5px ${p.sans}`
-    ctx.fillStyle = padRgba(color, 0.92)
-    ctx.textAlign = align
+    const tw = ctx.measureText(ax.label).width
+    let tx = q.x + 4
+    if (q.x < cx - 10) tx = q.x - tw - 4
+    else if (Math.abs(q.x - cx) <= 10) tx = q.x - tw / 2
+    tx = Math.max(4, Math.min(w - tw - 4, tx))
+    const ty = Math.max(9, Math.min(h - 9, q.y))
+    ctx.fillStyle = padRgba(ax.color, 0.95)
+    ctx.shadowColor = padRgba(ax.color, p.light ? 0.12 : 0.35)
+    ctx.shadowBlur = 8
+    ctx.textAlign = "left"
     ctx.textBaseline = "middle"
-    ctx.fillText(text, q.x, q.y)
+    ctx.fillText(ax.label, tx, ty)
     ctx.restore()
   }
-  axisLabel({ p: 1.16, a: 0, d: 0 }, "P 愉悦", p.accent)
-  axisLabel({ p: 0, a: 1.17, d: 0 }, "A 唤醒", p.brass)
-  axisLabel({ p: 0, a: 0, d: 1.16 }, "D 掌控", p.violet)
-  const projPts = rawPts.map((pt, i) => {
-    const q = D(pt)
-    return { pt, i, x: q.x, y: q.y, floor: P({ p: (Number(pt.p) || 0) / R, a: -1, d: (Number(pt.d) || 0) / R }) }
-  })
-  padScreenPts = projPts.map((q) => ({ i: q.i, x: q.x, y: q.y, pt: q.pt }))
-  if (projPts.length > 1) {
-    // 地面投影影子
+  // 原点微光
+  padGlowDot(ctx, O.x, O.y, 12, p.fg, p.light ? 0.12 : 0.22)
+  ctx.save()
+  ctx.fillStyle = padRgba(p.fg, 0.55)
+  ctx.beginPath()
+  ctx.arc(O.x, O.y, 1.8, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+
+  const fastPts = rawPts.map((q) => LF(q))
+  const slowPts = rawPts.map((q) => LS(q))
+  padScreenPts = []
+  if (showFast) rawPts.forEach((pt, i) => padScreenPts.push({ i, layer: "fast", x: fastPts[i].x, y: fastPts[i].y, pt }))
+  if (showSlow) rawPts.forEach((pt, i) => padScreenPts.push({ i, layer: "slow", x: slowPts[i].x, y: slowPts[i].y, pt }))
+  const times = rawPts.map((q) => Date.parse(q.t))
+  const tStart = Number.isFinite(times[0]) ? times[0] : 0
+  const tEndRaw = times.length ? times[times.length - 1] : NaN
+  const tEnd = Number.isFinite(tEndRaw) ? tEndRaw : tStart
+  const tSpan = tEnd - tStart
+  const timeFracAt = (i) => {
+    const t = times[i]
+    if (tSpan > 1 && Number.isFinite(t)) return Math.max(0, Math.min(1, (t - tStart) / tSpan))
+    return rawPts.length > 1 ? i / (rawPts.length - 1) : 0
+  }
+
+  // —— 背景慢层轨迹（渐变虚线 + 空心环） ——
+  if (showSlow && slowPts.length > 1) {
+    padStrokePath(ctx, slowPts, p.brass, 0.055, 4.4)
+    const slowGrad = ctx.createLinearGradient(slowPts[0].x, slowPts[0].y, slowPts[slowPts.length - 1].x, slowPts[slowPts.length - 1].y)
+    slowGrad.addColorStop(0, padRgba(p.violet, 0.3))
+    slowGrad.addColorStop(0.55, padRgba(p.brass, 0.58))
+    slowGrad.addColorStop(1, padRgba(p.brass, 0.94))
     ctx.save()
     ctx.lineJoin = "round"
     ctx.lineCap = "round"
-    ctx.setLineDash([2, 3])
+    ctx.setLineDash([5, 4])
     ctx.beginPath()
-    projPts.forEach((q, i) => i ? ctx.lineTo(q.floor.x, q.floor.y) : ctx.moveTo(q.floor.x, q.floor.y))
-    ctx.strokeStyle = padRgba(p.accent, 0.16)
-    ctx.lineWidth = 1
+    slowPts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)))
+    ctx.strokeStyle = slowGrad
+    ctx.lineWidth = 1.65
+    if (!padReducedMotion) { ctx.shadowColor = padRgba(p.brass, 0.32); ctx.shadowBlur = 7 }
     ctx.stroke()
     ctx.restore()
-    // 轨迹底层柔光
+    const sLast = slowPts[slowPts.length - 1]
+    padGlowDot(ctx, sLast.x, sLast.y, 13, p.brass, 0.16)
+    ctx.save()
+    ctx.strokeStyle = padRgba(p.brass, 0.95)
+    ctx.lineWidth = 1.4
+    ctx.beginPath()
+    ctx.arc(sLast.x, sLast.y, 4.4, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.fillStyle = padRgba(p.brass, 0.75)
+    ctx.beginPath()
+    ctx.arc(sLast.x, sLast.y, 1.4, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  // —— 快层轨迹（时间渐变 + 辉光 + 事件光点 + 释放星芒 + 流动光点） ——
+  if (showFast && fastPts.length > 1) {
+    const floorPts = rawPts.map((q) => P({ p: (Number(q.p) || 0) / R, a: -1, d: (Number(q.d) || 0) / R }))
+    // 地面投影（渐隐虚线）
+    const fg = ctx.createLinearGradient(fastPts[0].x, fastPts[0].y, fastPts[fastPts.length - 1].x, fastPts[fastPts.length - 1].y)
+    fg.addColorStop(0, padRgba(p.accent, 0))
+    fg.addColorStop(0.45, padRgba(p.accent, 0.1))
+    fg.addColorStop(1, padRgba(p.accent, 0.24))
+    ctx.save()
+    ctx.lineJoin = "round"
+    ctx.lineCap = "round"
+    ctx.setLineDash([2, 4])
+    ctx.beginPath()
+    floorPts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)))
+    ctx.strokeStyle = fg
+    ctx.lineWidth = 1.15
+    ctx.stroke()
+    ctx.restore()
+    // 柔光底
     ctx.save()
     ctx.lineJoin = "round"
     ctx.lineCap = "round"
     ctx.beginPath()
-    projPts.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))
-    ctx.strokeStyle = padRgba(p.accent, 0.11)
-    ctx.lineWidth = 4.2
+    fastPts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)))
+    ctx.strokeStyle = padRgba(p.accent, 0.08)
+    ctx.lineWidth = 6.5
+    if (!padReducedMotion) { ctx.shadowColor = padRgba(p.accent, 0.38); ctx.shadowBlur = 16 }
     ctx.stroke()
     ctx.restore()
-    // 按时间渐变：旧（紫）→ 中（青）→ 近（亮青），越新越粗越亮；分 12 桶批量描边减少开销
-    const total = projPts.length - 1
+    // 时间渐变分段（桶批量描边）
+    const total = fastPts.length - 1
     const cOld = padRgb(p.violet), cMid = padRgb(p.accent), cNew = padRgb(p.accentStrong)
-    const BUCKETS = 12
+    const BUCKETS = 18
     let segStart = 0
     for (let b = 0; b < BUCKETS && segStart < total; b++) {
       const segEnd = b === BUCKETS - 1 ? total : Math.min(total, Math.max(segStart + 1, Math.round(((b + 1) / BUCKETS) * total)))
       if (segEnd <= segStart) continue
-      const t = ((segStart + segEnd) / 2) / total
+      const t = (timeFracAt(segStart) + timeFracAt(segEnd)) / 2
       const rgb = t < 0.55 ? padMixRgb(cOld, cMid, t / 0.55) : padMixRgb(cMid, cNew, (t - 0.55) / 0.45)
       ctx.save()
       ctx.lineJoin = "round"
       ctx.lineCap = "round"
-      if (!padReducedMotion && b >= BUCKETS - 2) {
-        ctx.shadowColor = padRgba(p.accent, 0.58)
+      if (!padReducedMotion && b >= BUCKETS - 4) {
+        ctx.shadowColor = padRgba(p.accent, 0.55)
         ctx.shadowBlur = 10
       }
-      ctx.strokeStyle = padRgbCss(rgb, 0.30 + 0.68 * t)
-      ctx.lineWidth = 1.15 + 1.45 * t
+      ctx.strokeStyle = padRgbCss(rgb, 0.22 + 0.76 * t)
+      ctx.lineWidth = 1.2 + 1.55 * t
       ctx.beginPath()
       for (let i = segStart; i <= segEnd; i++) {
-        const q = projPts[i]
+        const q = fastPts[i]
         i === segStart ? ctx.moveTo(q.x, q.y) : ctx.lineTo(q.x, q.y)
       }
       ctx.stroke()
       ctx.restore()
       segStart = segEnd
     }
-    for (const q of projPts) {
-      if (q.i === projPts.length - 1) continue
-      if (q.pt.kind === "release") {
+    // 事件光点 / 释放星芒
+    for (let i = 0; i < fastPts.length; i++) {
+      const q = fastPts[i], pt = rawPts[i]
+      if (pt.kind === "release") {
+        padGlowDot(ctx, q.x, q.y, 16, p.brass, 0.2)
         ctx.save()
         ctx.translate(q.x, q.y)
         ctx.rotate(Math.PI / 4)
-        ctx.fillStyle = padRgba(p.brass, 0.96)
-        ctx.shadowColor = padRgba(p.brass, 0.8)
-        ctx.shadowBlur = 10
-        ctx.fillRect(-3.2, -3.2, 6.4, 6.4)
+        ctx.fillStyle = padRgba(p.brass, 0.98)
+        ctx.shadowColor = padRgba(p.brass, 0.85)
+        ctx.shadowBlur = 12
+        ctx.fillRect(-3.4, -3.4, 6.8, 6.8)
         ctx.restore()
         ctx.save()
-        ctx.strokeStyle = padRgba(p.brass, 0.45)
+        ctx.strokeStyle = padRgba(p.brass, 0.42)
         ctx.lineWidth = 1
         ctx.beginPath()
-        ctx.arc(q.x, q.y, 7.5, 0, Math.PI * 2)
+        ctx.arc(q.x, q.y, 8.2, 0, Math.PI * 2)
         ctx.stroke()
+        for (let k = 0; k < 4; k++) {
+          const a = Math.PI / 4 + (k * Math.PI) / 2
+          ctx.beginPath()
+          ctx.moveTo(q.x + Math.cos(a) * 9.5, q.y + Math.sin(a) * 9.5)
+          ctx.lineTo(q.x + Math.cos(a) * (12.5 + (k % 2) * 1.5), q.y + Math.sin(a) * (12.5 + (k % 2) * 1.5))
+          ctx.strokeStyle = padRgba(p.brass, 0.35)
+          ctx.lineWidth = 1
+          ctx.stroke()
+        }
         ctx.restore()
-      } else if (q.pt.ev) {
+      } else if (pt.ev) {
         ctx.save()
-        ctx.fillStyle = padRgba(p.fg, 0.2)
+        ctx.fillStyle = padRgba(p.accent, 0.16)
         ctx.beginPath()
-        ctx.arc(q.x, q.y, 3.2, 0, Math.PI * 2)
+        ctx.arc(q.x, q.y, 3.8, 0, Math.PI * 2)
         ctx.fill()
-        ctx.fillStyle = padRgba(p.accent, 0.85)
+        ctx.fillStyle = padRgba(p.accentStrong, 0.95)
         ctx.beginPath()
-        ctx.arc(q.x, q.y, 1.8, 0, Math.PI * 2)
+        ctx.arc(q.x, q.y, 1.75, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
+      }
+    }
+    // 流动光点（按真实时间走最近 45% 段）
+    if (!padReducedMotion && fastPts.length > 3 && tSpan > 1) {
+      for (const offset of [0, 0.5]) {
+        const frac = ((ts / 2800 + offset) % 1)
+        const target = tStart + tSpan * (0.55 + 0.45 * frac)
+        let i0 = 0
+        while (i0 < times.length - 2 && times[i0 + 1] < target) i0++
+        const a = times[i0], b = times[i0 + 1]
+        const k = Number.isFinite(a) && Number.isFinite(b) && b > a ? Math.max(0, Math.min(1, (target - a) / (b - a))) : 0
+        const x = fastPts[i0].x + (fastPts[i0 + 1].x - fastPts[i0].x) * k
+        const y = fastPts[i0].y + (fastPts[i0 + 1].y - fastPts[i0].y) * k
+        padGlowDot(ctx, x, y, 9, p.accentStrong, 0.55 * (offset ? 0.55 : 1))
+        ctx.save()
+        ctx.fillStyle = padRgba(p.fg, 0.9)
+        ctx.beginPath()
+        ctx.arc(x, y, 1.6, 0, Math.PI * 2)
         ctx.fill()
         ctx.restore()
       }
     }
   }
-  const cur = projPts[projPts.length - 1]
-  if (cur) {
-    const floor = P({ p: (Number(cur.pt.p) || 0) / R, a: -1, d: (Number(cur.pt.d) || 0) / R })
+
+  // —— 快层当前点 ——
+  if (showFast && fastPts.length) {
+    const cur = fastPts[fastPts.length - 1]
+    const curData = rawPts[rawPts.length - 1]
+    const floor = P({ p: (Number(curData.p) || 0) / R, a: -1, d: (Number(curData.d) || 0) / R })
+    const dg = ctx.createLinearGradient(cur.x, cur.y, floor.x, floor.y)
+    dg.addColorStop(0, padRgba(p.accent, 0.45))
+    dg.addColorStop(1, padRgba(p.accent, 0.04))
     ctx.save()
-    ctx.setLineDash([3, 4])
-    ctx.beginPath(); ctx.moveTo(cur.x, cur.y); ctx.lineTo(floor.x, floor.y)
-    ctx.strokeStyle = padRgba(p.accent, 0.3); ctx.lineWidth = 1; ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(cur.x, cur.y)
+    ctx.lineTo(floor.x, floor.y)
+    ctx.strokeStyle = dg
+    ctx.lineWidth = 1.15
+    ctx.stroke()
     ctx.restore()
+    const pulse = padReducedMotion ? 0.35 : (Math.sin(ts / 520) + 1) / 2
     ctx.save()
-    ctx.strokeStyle = padRgba(p.accent, 0.34); ctx.lineWidth = 1
-    ctx.beginPath(); ctx.ellipse(floor.x, floor.y, 6.5, 3.2, 0, 0, Math.PI * 2); ctx.stroke()
-    ctx.restore()
-    const pulse = padReducedMotion ? 0 : (Math.sin(ts / 520) + 1) / 2
-    ctx.save()
-    ctx.strokeStyle = padRgba(p.accent, 0.18 + pulse * 0.22)
+    ctx.strokeStyle = padRgba(p.accent, 0.16)
     ctx.lineWidth = 1
-    ctx.beginPath(); ctx.arc(cur.x, cur.y, 8 + pulse * 7, 0, Math.PI * 2); ctx.stroke()
-    ctx.fillStyle = padRgba(p.accentStrong, 0.96)
-    ctx.shadowColor = padRgba(p.accent, 0.85)
-    ctx.shadowBlur = 14
-    ctx.beginPath(); ctx.arc(cur.x, cur.y, 4.2, 0, Math.PI * 2); ctx.fill()
+    ctx.beginPath()
+    ctx.ellipse(floor.x, floor.y, 7, 3.2, 0, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = padRgba(p.accent, 0.28 - pulse * 0.16)
+    ctx.beginPath()
+    ctx.ellipse(floor.x, floor.y, 10 + pulse * 6, 4.6 + pulse * 2.4, 0, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+    padGlowDot(ctx, cur.x, cur.y, 22, p.accent, 0.34 + pulse * 0.12)
+    ctx.save()
+    ctx.strokeStyle = padRgba(p.accent, 0.18 + pulse * 0.2)
+    ctx.lineWidth = 1.1
+    ctx.beginPath()
+    ctx.arc(cur.x, cur.y, 8 + pulse * 7, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.fillStyle = padRgba(p.accentStrong, 1)
+    ctx.shadowColor = padRgba(p.accent, 0.9)
+    ctx.shadowBlur = 16
+    ctx.beginPath()
+    ctx.arc(cur.x, cur.y, 4.4, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = padRgba(p.fg, 0.92)
+    ctx.beginPath()
+    ctx.arc(cur.x, cur.y, 1.6, 0, Math.PI * 2)
+    ctx.fill()
     ctx.restore()
   }
-  if (padHover && padHover.idx != null) {
-    const h = projPts[padHover.idx]
-    if (h && h.pt === padHover.pt) {
+
+  // 悬停高亮
+  if (padHover) {
+    const sp = padScreenPts.find((x) => x.i === padHover.idx && x.layer === padHover.layer && x.pt === padHover.pt)
+    if (sp) {
       ctx.save()
-      ctx.strokeStyle = padRgba(p.fg, 0.75)
-      ctx.lineWidth = 1.2
-      ctx.beginPath(); ctx.arc(h.x, h.y, 6.5, 0, Math.PI * 2); ctx.stroke()
+      ctx.strokeStyle = padRgba(padHover.layer === "slow" ? p.brass : p.fg, 0.82)
+      ctx.lineWidth = 1.25
+      ctx.beginPath()
+      ctx.arc(sp.x, sp.y, 7, 0, Math.PI * 2)
+      ctx.stroke()
       ctx.restore()
     }
   }
 }
-function setPadHover(idx) {
+function setPadHover(sp) {
   const tip = $("pad-tip")
   if (!tip) return
-  if (idx == null) { padHover = null; tip.hidden = true; return }
-  const sp = padScreenPts.find((x) => x.i === idx)
   if (!sp) { padHover = null; tip.hidden = true; return }
-  padHover = { idx, pt: sp.pt }
+  padHover = { idx: sp.i, layer: sp.layer, pt: sp.pt }
   const pt = sp.pt
   const dt = new Date(pt.t)
   const hh = String(dt.getHours()).padStart(2, "0"), mm = String(dt.getMinutes()).padStart(2, "0")
   const day = dt.toDateString() === new Date().toDateString() ? "" : `${dt.getMonth() + 1}/${dt.getDate()} `
-  const when = pt.live ? "当前" : `${day}${hh}:${mm}`
+  const when = `${day}${hh}:${mm}`
+  const isSlow = sp.layer === "slow"
+  const label = isSlow ? (pt.sLabel || "—") : (pt.label || "—")
+  const layerName = isSlow ? "慢层" : "快层"
   const kind = pt.kind === "release" ? ' · <span style="color:var(--brass)">释放</span>' : ""
-  tip.innerHTML = `<b>${esc2(`${when} · ${pt.label || "—"}`)}${kind}</b>
-    <div class="r"><span>P 愉悦</span><span>${esc2(fmtPadValue(pt.p))}</span></div>
-    <div class="r"><span>A 唤醒</span><span>${esc2(fmtPadValue(pt.a))}</span></div>
-    <div class="r"><span>D 掌控</span><span>${esc2(fmtPadValue(pt.d))}</span></div>`
+  const vals = isSlow ? { p: pt.sp, a: pt.sa, d: pt.sd } : { p: pt.p, a: pt.a, d: pt.d }
+  const other = isSlow
+    ? (PAD_LAYERS.fast ? `<div class="r" style="margin-top:3px;padding-top:3px;border-top:1px solid var(--line)"><span>快层 P/A/D</span><span>${esc2(`${fmtPadValue(pt.p)} ${fmtPadValue(pt.a)} ${fmtPadValue(pt.d)}`)}</span></div>` : "")
+    : (PAD_LAYERS.slow ? `<div class="r" style="margin-top:3px;padding-top:3px;border-top:1px solid var(--line)"><span>慢层 P/A/D</span><span>${esc2(`${fmtPadValue(pt.sp)} ${fmtPadValue(pt.sa)} ${fmtPadValue(pt.sd)}`)}</span></div>` : "")
+  tip.innerHTML = `<b>${esc2(`${when} · ${layerName} · ${label}`)}${kind}</b>
+    <div class="r"><span>P 愉悦</span><span>${esc2(fmtPadValue(vals.p))}</span></div>
+    <div class="r"><span>A 唤醒</span><span>${esc2(fmtPadValue(vals.a))}</span></div>
+    <div class="r"><span>D 掌控</span><span>${esc2(fmtPadValue(vals.d))}</span></div>${other}`
   tip.hidden = false
   if (padCanvas && padCanvas.parentElement) {
     const rect = padCanvas.parentElement.getBoundingClientRect()
@@ -3022,6 +3290,18 @@ function initPadChart() {
     }
     return best
   }
+  padCanvas.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+    if (!padScreenPts.length) return
+    e.preventDefault()
+    const layer = PAD_LAYERS.fast ? "fast" : (PAD_LAYERS.slow ? "slow" : "")
+    const list = padScreenPts.filter((x) => x.layer === layer).sort((a, b) => a.i - b.i)
+    if (!list.length) return
+    const cur = padHover ? list.findIndex((x) => x.i === padHover.idx) : list.length - 1
+    let ni = cur < 0 ? list.length - 1 : cur + (e.key === "ArrowRight" ? 1 : -1)
+    ni = Math.max(0, Math.min(list.length - 1, ni))
+    setPadHover(list[ni])
+  })
   padCanvas.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return
     padDrag = { id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY, yaw: padYaw, pitch: padPitch, moved: false }
@@ -3044,7 +3324,7 @@ function initPadChart() {
     }
     if (e.pointerType === "touch") return
     const best = nearestPadPoint(e.clientX, e.clientY)
-    setPadHover(best ? best.i : null)
+    setPadHover(best || null)
   })
   const endDrag = (e) => {
     if (!padDrag || padDrag.id !== e.pointerId) return
@@ -3054,7 +3334,7 @@ function initPadChart() {
     padCanvas.classList.remove("dragging")
     if (type === "touch" && wasTap) {
       const best = nearestPadPoint(e.clientX, e.clientY)
-      setPadHover(best ? best.i : null)
+      setPadHover(best || null)
     }
   }
   padCanvas.addEventListener("pointerup", endDrag)
@@ -3062,10 +3342,88 @@ function initPadChart() {
   padCanvas.addEventListener("pointerleave", () => { if (!padDrag) setPadHover(null) })
   padCanvas.addEventListener("wheel", (e) => {
     e.preventDefault()
-    padZoom = Math.max(0.72, Math.min(1.85, padZoom * (e.deltaY > 0 ? 0.94 : 1.06)))
+    padZoom = Math.max(0.7, Math.min(2.8, padZoom * (e.deltaY > 0 ? 0.94 : 1.06)))
   }, { passive: false })
-  padCanvas.addEventListener("dblclick", () => { padYaw = -0.5; padPitch = 0.3; padZoom = 1 })
+  padCanvas.addEventListener("dblclick", padResetView)
+  padSyncLayerButtons()
+  document.querySelectorAll(".pad-layer").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.layer
+      if (key !== "fast" && key !== "slow") return
+      PAD_LAYERS[key] = !PAD_LAYERS[key]
+      try { localStorage.setItem(key === "fast" ? "lw-pad-fast" : "lw-pad-slow", PAD_LAYERS[key] ? "1" : "0") } catch { /* ignore */ }
+      setPadHover(null)
+      padSyncLayerButtons()
+    })
+  })
+  $("pad-reset")?.addEventListener("click", padResetView)
+  $("pad-expand")?.addEventListener("click", () => padSetExpanded(!padExpanded))
+  window.addEventListener("keydown", (e) => {
+    if (!padExpanded) return
+    if (e.key === "Escape") { padSetExpanded(false); return }
+    if (e.key !== "Tab") return
+    const chart = $("now-chart")
+    if (!chart) return
+    const f = [...chart.querySelectorAll('button:not([disabled]), canvas[tabindex="0"], [href], input, select, textarea')].filter((el) => el.offsetParent !== null)
+    if (!f.length) return
+    const first = f[0], last = f[f.length - 1]
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+    else if (!chart.contains(document.activeElement)) { e.preventDefault(); first.focus() }
+  })
+  padSyncLayerButtons()
   requestAnimationFrame(padFrame)
+}
+function padSyncLayerButtons() {
+  document.querySelectorAll(".pad-layer").forEach((btn) => {
+    const on = !!PAD_LAYERS[btn.dataset.layer]
+    btn.classList.toggle("on", on)
+    btn.setAttribute("aria-pressed", on ? "true" : "false")
+  })
+}
+function padResetView() {
+  padYaw = -0.5
+  padPitch = 0.3
+  padZoom = 1
+  setPadHover(null)
+}
+let padChartPlaceholder = null
+function padSetExpanded(on) {
+  const chart = $("now-chart"), btn = $("pad-expand")
+  if (!chart) return
+  const want = !!on
+  if (want && !padExpanded) {
+    // 移到 body 下，避免被祖先 transform/overflow 限制，真正铺满视口
+    padChartPlaceholder = document.createElement("div")
+    padChartPlaceholder.className = "pad-chart-placeholder"
+    chart.parentNode?.insertBefore(padChartPlaceholder, chart)
+    document.body.appendChild(chart)
+    chart.classList.add("expanded")
+    chart.setAttribute("role", "dialog")
+    chart.setAttribute("aria-modal", "true")
+    chart.setAttribute("aria-label", "情绪轨迹放大查看")
+  } else if (!want && padExpanded) {
+    chart.classList.remove("expanded")
+    chart.removeAttribute("role")
+    chart.removeAttribute("aria-modal")
+    chart.removeAttribute("aria-label")
+    if (padChartPlaceholder?.parentNode) {
+      padChartPlaceholder.parentNode.insertBefore(chart, padChartPlaceholder)
+      padChartPlaceholder.remove()
+    }
+    padChartPlaceholder = null
+  }
+  padExpanded = want
+  document.body.classList.toggle("pad-expanded", padExpanded)
+  if (btn) {
+    btn.setAttribute("aria-pressed", padExpanded ? "true" : "false")
+    btn.title = padExpanded ? "收起" : "放大查看"
+    btn.setAttribute("aria-label", padExpanded ? "收起" : "放大查看")
+    btn.textContent = padExpanded ? "⤡" : "⤢"
+  }
+  setPadHover(null)
+  setTimeout(() => { resizePadChart(); if (btn) btn.focus() }, 60)
+  setTimeout(resizePadChart, 300)
 }
 async function loadEmotion() {
   const reqHours = PAD_VIEW.hours
@@ -3075,12 +3433,15 @@ async function loadEmotion() {
     // 范围切换/定时刷新并发时，丢弃过期响应
     if (seq !== padReqSeq || reqHours !== PAD_VIEW.hours) return
     if (!d || !d.ok) return
-    setPadHover(null)
-    PAD_VIEW.points = Array.isArray(d.points) ? d.points : []
+    const oldHover = padHover
+    const nextPoints = Array.isArray(d.points) ? d.points : []
+    PAD_VIEW.points = nextPoints
     PAD_VIEW.hasData = !!d.hasData
-    PAD_VIEW.halfLifeMs = Math.max(60_000, Number(d.halfLifeMinutes || 30) * 60_000)
-    const serverNow = Date.parse(d.now || "")
-    PAD_VIEW.offset = Number.isFinite(serverNow) ? serverNow - Date.now() : 0
+    if (oldHover) {
+      const same = nextPoints.find((q) => q.t === oldHover.pt.t)
+      if (same) padHover = { ...oldHover, pt: same }
+      else setPadHover(null)
+    }
     if (d.state) renderEmotionSnapshot(d)
     const empty = $("pad-empty")
     if (empty) empty.hidden = PAD_VIEW.hasData
@@ -3088,7 +3449,11 @@ async function loadEmotion() {
     if (sub) {
       const h = Number(d.range && d.range.hours) || reqHours
       const label = h === 1 ? "1 小时" : h === 6 ? "6 小时" : h === 24 ? "24 小时" : `${h} 小时`
-      sub.textContent = `PAD 三维轨迹 · 近 ${label} · 衰减半衰期 ${Math.round(PAD_VIEW.halfLifeMs / 60000)} 分钟`
+      const fastM = Number(d.fastHalfLifeMinutes || 3.5)
+      const slowM = Number(d.slowHalfLifeMinutes || 120)
+      const fmtH = (m) => (Number.isInteger(m) ? String(m) : m.toFixed(1))
+      const slowH = slowM / 60
+      sub.textContent = `PAD 空间 · 近 ${label} · 快 ${fmtH(fastM)}m → 慢 ${Number.isInteger(slowH) ? slowH : slowH.toFixed(1)}h`
     }
   } catch { /* ignore */ }
 }
@@ -3098,7 +3463,10 @@ $("pad-range")?.addEventListener("click", (e) => {
   const hours = Number(btn.dataset.hours)
   if (!Number.isFinite(hours) || hours === PAD_VIEW.hours) return
   PAD_VIEW.hours = hours
-  document.querySelectorAll("#pad-range button").forEach((b) => b.classList.toggle("on", b === btn))
+  document.querySelectorAll("#pad-range button").forEach((b) => {
+    b.classList.toggle("on", b === btn)
+    b.setAttribute("aria-pressed", b === btn ? "true" : "false")
+  })
   setPadHover(null)
   loadEmotion()
 })
@@ -4523,6 +4891,7 @@ bindImpRun("imp-run-short", "short")
 
 const TAB_IDS = ["overview", "schedule", "memory", "ext"]
 function setTab(name, remember = true) {
+  if (padExpanded) padSetExpanded(false)
   if (!TAB_IDS.includes(name)) name = "overview"
   for (const id of TAB_IDS) {
     const panel = $("tab-" + id)

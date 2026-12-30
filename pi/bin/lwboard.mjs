@@ -17,7 +17,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { backupWorld, backupLog, backupSize } from "./world-backup.mjs"
 import { usageStats } from "./usage-stats.mjs"
 import { appendCommand, waitAck } from "./control-queue.mjs"
-import { buildPadSeries, decayPadState, emotionLabelText, normalizePadState, padEmotion, padTriggerIntensity, padWarning, PAD_HALF_LIFE_MS } from "./pad-state.mjs"
+import { buildPadSeries, decayPadState, emotionLabelText, normalizePadState, padEmotion, padTriggerIntensity, padWarning, PAD_FAST_HALF_LIFE_MS, PAD_SLOW_COUPLING, PAD_SLOW_HALF_LIFE_MS } from "./pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = process.env.LIFE_WORLD_ROOT || join(homedir(), ".local/share/life-world")
@@ -135,7 +135,8 @@ function emotionSnapshot(now = Date.now()) {
   const raw = readJson(EMOTION_STATE_FILE, null)
   const rawState = normalizePadState(raw, now)
   const st = decayPadState(rawState, now)
-  const e = padEmotion(st.pad)
+  const e = padEmotion(st.fast)
+  const bg = padEmotion(st.slow)
   const warn = padWarning(st, now)
   const base = emotionLabelText(e)
   return {
@@ -143,9 +144,12 @@ function emotionSnapshot(now = Date.now()) {
     state: {
       label: e.label, level: e.level, percent: e.percent,
       intensity: Number(Number(e.intensity || 0).toFixed(4)),
-      triggerPercent: Math.round(padTriggerIntensity(st.pad) * 100),
+      triggerPercent: Math.round(padTriggerIntensity(st.fast) * 100),
       warning: warn,
-      pad: { p: st.pad.p, a: st.pad.a, d: st.pad.d },
+      pad: { p: st.fast.p, a: st.fast.a, d: st.fast.d },
+      fast: { p: st.fast.p, a: st.fast.a, d: st.fast.d },
+      slow: { p: st.slow.p, a: st.slow.a, d: st.slow.d },
+      slowLabel: bg.intensity >= 0.15 ? emotionLabelText(bg) : "",
       updatedAt: raw ? rawState.updatedAt : null,
       lastReleaseAt: rawState.lastReleaseAt,
       releaseCount: rawState.releaseCount,
@@ -169,9 +173,16 @@ function readEmotionHistory() {
         const e = JSON.parse(line)
         const t = Date.parse(String(e?.t || ""))
         if (!Number.isFinite(t)) continue
+        const srcFast = e?.fast && typeof e.fast === "object" ? e.fast : e?.pad
+        const fast = { p: clampAxis(srcFast?.p), a: clampAxis(srcFast?.a), d: clampAxis(srcFast?.d) }
+        const srcSlow = e?.slow && typeof e.slow === "object" ? e.slow : null
+        const slow = srcSlow
+          ? { p: clampAxis(srcSlow.p), a: clampAxis(srcSlow.a), d: clampAxis(srcSlow.d) }
+          : { p: fast.p * PAD_SLOW_COUPLING, a: fast.a * PAD_SLOW_COUPLING, d: fast.d * PAD_SLOW_COUPLING }
         out.push({
           t: new Date(t).toISOString(),
-          pad: { p: clampAxis(e?.pad?.p), a: clampAxis(e?.pad?.a), d: clampAxis(e?.pad?.d) },
+          fast,
+          slow,
           kind: typeof e?.kind === "string" ? e.kind : "",
         })
       } catch { /* ignore bad line */ }
@@ -187,8 +198,8 @@ function emotionHistoryForSeries(now) {
     const raw = readJson(EMOTION_STATE_FILE, null)
     if (raw) {
       const rawState = normalizePadState(raw, now)
-      if (rawState.pad.p || rawState.pad.a || rawState.pad.d) {
-        events.push({ t: rawState.updatedAt, pad: rawState.pad, kind: "" })
+      if (rawState.fast.p || rawState.fast.a || rawState.fast.d || rawState.slow.p || rawState.slow.a || rawState.slow.d) {
+        events.push({ t: rawState.updatedAt, fast: rawState.fast, slow: rawState.slow, kind: "" })
       }
     }
   }
@@ -915,13 +926,17 @@ const server = http.createServer(async (req, res) => {
       const snap = emotionSnapshot(now)
       const hasData = events.some((e) => {
         const t = Date.parse(String(e.t || ""))
-        return Number.isFinite(t) && t >= series.from && t <= now && !!(e.pad.p || e.pad.a || e.pad.d)
-      })
+        const hasFast = !!(e.fast.p || e.fast.a || e.fast.d)
+        const hasSlow = !!(e.slow.p || e.slow.a || e.slow.d)
+        return Number.isFinite(t) && t >= series.from && t <= now && (hasFast || hasSlow)
+      }) || series.points.some((q) => Math.abs(q.p) >= 0.01 || Math.abs(q.a) >= 0.01 || Math.abs(q.d) >= 0.01 || Math.abs(q.sp) >= 0.01 || Math.abs(q.sa) >= 0.01 || Math.abs(q.sd) >= 0.01)
       return json(res, 200, {
         ok: true,
         now: new Date(now).toISOString(),
         range: { hours, from: new Date(series.from).toISOString(), to: new Date(series.to).toISOString() },
-        halfLifeMinutes: Math.round(PAD_HALF_LIFE_MS / 60_000),
+        fastHalfLifeMinutes: Number((PAD_FAST_HALF_LIFE_MS / 60_000).toFixed(1)),
+        slowHalfLifeMinutes: Math.round(PAD_SLOW_HALF_LIFE_MS / 60_000),
+        halfLifeMinutes: Number((PAD_FAST_HALF_LIFE_MS / 60_000).toFixed(1)),
         hasData,
         ...snap,
         points: series.points,

@@ -825,7 +825,7 @@ function readEmotionStateStrict(now = Date.now()): { ok: boolean; state?: any; m
 function appendEmotionHistory(state: any, kind = ""): void {
   try {
     mkdirSync(IDENTITY_DIR, { recursive: true, mode: 0o700 })
-    const entry = { t: state.updatedAt, pad: state.pad, ...(kind ? { kind } : {}) }
+    const entry = { t: state.updatedAt, fast: state.fast, slow: state.slow, ...(kind ? { kind } : {}) }
     appendFileSync(EMOTION_HISTORY_FILE, JSON.stringify(entry) + "\n", { mode: 0o600 })
     // 定期裁剪：文件超过 256KB 时只保留最近 14 天 / 最后 2000 条
     if (statSync(EMOTION_HISTORY_FILE).size > 256 * 1024) {
@@ -851,7 +851,12 @@ function persistEmotionState(state: any, kind = ""): void {
 }
 function moodLine(): string {
   const st = readEmotionState()
-  return emotionLabelText(padEmotion(st.pad))
+  return emotionLabelText(padEmotion(st.fast))
+}
+function backgroundMoodLine(): string {
+  const st = readEmotionState()
+  const e = padEmotion(st.slow)
+  return e.intensity >= 0.15 ? emotionLabelText(e) : ""
 }
 function emotionWarningLine(now = Date.now()): string {
   return padWarning(readEmotionState(now), now)
@@ -915,9 +920,11 @@ function moodTool(params: any): string {
   const action = String(params?.action || "status").trim().toLowerCase()
   if (action === "status" || action === "") {
     const st = readEmotionState()
-    const e = padEmotion(st.pad)
+    const e = padEmotion(st.fast)
+    const bg = padEmotion(st.slow)
     const warn = padWarning(st)
-    return `当前情绪：${emotionLabelText(e)}。${warn ? `\n${warn}` : ""}\n到临界想释放时可用 mood({ action: "release" })；释放会让愉悦回退 60%、唤醒回退 90%、掌控回退 40%。`
+    const bgLine = bg.intensity >= 0.15 ? `\n背景心情：${emotionLabelText(bg)}。` : ""
+    return `当前情绪：${emotionLabelText(e)}。${bgLine}${warn ? `\n${warn}` : ""}\n到临界想释放时可用 mood({ action: "release" })；释放只作用在当前情绪（快层）：愉悦回退 60%、唤醒回退 90%、掌控回退 40%，背景慢层随后靠张力慢慢对齐。`
   }
   if (action === "release") {
     const result = withWorldLock(() => {
@@ -926,14 +933,14 @@ function moodTool(params: any): string {
       const now = Date.now()
       const cooling = padReleaseCooldownRemaining(loaded.state, now)
       if (cooling > 0) return `刚释放过，还在冷却中（约 ${Math.ceil(cooling / 1000)} 秒后再试）。`
-      const before = padEmotion(decayPadState(loaded.state, now).pad)
+      const before = padEmotion(decayPadState(loaded.state, now).fast)
       const next = releasePadState(loaded.state, now)
       persistEmotionState(next, "release")
-      return `情绪已释放（释放前：${emotionLabelText(before)}）。当前情绪：${emotionLabelText(padEmotion(next.pad))}。`
+      return `情绪已释放（释放前：${emotionLabelText(before)}）。当前情绪：${emotionLabelText(padEmotion(next.fast))}；背景心情保留：${emotionLabelText(padEmotion(next.slow))}。`
     })
     return result || "情绪状态写入超时（锁被占用），没改成，稍后再试。"
   }
-  return "action 只能是 status（查看当前情绪）或 release（触发情绪释放：愉悦回退 60%、唤醒回退 90%、掌控回退 40%）。"
+  return "action 只能是 status（查看当前情绪与背景心情）或 release（触发情绪释放，只作用快层：愉悦回退 60%、唤醒回退 90%、掌控回退 40%）。"
 }
 
 function currentModelLine(): string {
@@ -977,7 +984,8 @@ function stateText(withMood = true): string {
   const wx = weatherText()
   const form = currentForm()
   const warn = withMood ? emotionWarningLine() : ""
-  const parts = [currentModelLine(), form ? form.line : "", currentThinkingLine(), ...modes, wx ? `天气：${wx}` : "", withMood ? `情绪：${moodLine()}` : "", `OneBot 桥接：${bridgeStatus()}`].filter(Boolean)
+  const bg = withMood ? backgroundMoodLine() : ""
+  const parts = [currentModelLine(), form ? form.line : "", currentThinkingLine(), ...modes, wx ? `天气：${wx}` : "", withMood ? `情绪：${moodLine()}` : "", bg ? `背景心情：${bg}` : "", `OneBot 桥接：${bridgeStatus()}`].filter(Boolean)
   // 化形只报名字；外观描述留在《化形表》里，不每轮注入
   return `[本地时间 ${stamp()} ${zone()}]\n（${parts.join("；")}）${warn ? `\n【情绪提示】${warn}` : ""}`
 }
@@ -7179,11 +7187,11 @@ export default function (pi: ExtensionAPI) {
   if (CHANNEL !== "group") addTool(pi, {
     name: "mood",
     label: "Mood",
-    description: "情绪状态与释放工具。当前情绪由 PAD 状态后台维护（情绪标签与强度会随状态注入），这里可以查看当前情绪，或在情绪到临界/想要释放时触发一次情绪释放：愉悦回退 60%、唤醒回退 90%、掌控回退 40%。具体释放场景（高潮、大哭、发火等）由你根据当前对话判断，不需要在这里说明类型。",
+    description: "情绪状态与释放工具。情绪由 PAD 快慢两层后台维护（快层是当前心情，慢层是背景底色，两者像皮筋一样相互牵引），这里可以查看当前情绪与背景心情，或在情绪到临界/想要释放时触发一次情绪释放：只把快层回退（愉悦 60%、唤醒 90%、掌控 40%），慢层随后靠张力慢慢对齐。具体释放场景（高潮、大哭、发火等）由你根据当前对话判断，不需要在这里说明类型。",
     parameters: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["status", "release"], description: "status=查看当前情绪；release=触发情绪释放（愉悦回退 60%、唤醒回退 90%、掌控回退 40%）" },
+        action: { type: "string", enum: ["status", "release"], description: "status=查看当前情绪与背景心情；release=触发情绪释放（只作用快层：愉悦回退 60%、唤醒回退 90%、掌控回退 40%）" },
       },
       required: ["action"],
     },

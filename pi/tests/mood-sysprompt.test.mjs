@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parsePadOnlyReply, parsePadTag, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
-import { applyPadDelta, buildPadSeries, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padWarning, PAD_CRITICAL_TEXT, PAD_EMOTION_LABELS, PAD_WARN_TEXT, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
+import { applyPadDelta, buildPadSeries, decayPadState, emotionLabelText, emptyPadState, normalizePadState, padEmotion, padWarning, PAD_CRITICAL_TEXT, PAD_EMOTION_LABELS, PAD_FAST_HALF_LIFE_MS, PAD_RELEASE_KEEP, PAD_SLOW_COUPLING, PAD_SLOW_HALF_LIFE_MS, PAD_WARN_TEXT, releasePadState, renderPadDoc } from "../bin/pad-state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const EXT = readFileSync(join(HERE, "..", "ext", "life-world.ts"), "utf8")
@@ -70,26 +70,65 @@ good("PAD 上报：尾部连续多个 <pad> 全部剥离，取最后一个合法
   return r.structured === true && r.reply === "正文" && r.pad?.p === 0.2 && r.pad?.a === 0.3 && r.pad?.d === 0.4
 })())
 
-// —— PAD 状态纯函数 ——
+// —— PAD 快慢两层纯函数 ——
+const mkState = (fast, slow = { p: 0, a: 0, d: 0 }, updatedAt = 1000, extra = {}) => normalizePadState({
+  version: 3, fast, slow, updatedAt: new Date(updatedAt).toISOString(), lastReleaseAt: null, releaseCount: 0, ...extra,
+}, updatedAt)
 let st = emptyPadState(1000)
-good("PAD：初始平静", emotionLabelText(padEmotion(st.pad)) === "平静" && padWarning(st, 1000) === "")
+good("PAD：初始平静（快慢两层均为 0）", st.version === 3 && emotionLabelText(padEmotion(st.fast)) === "平静" && padWarning(st, 1000) === "" && st.slow.p === 0)
 for (let i = 0; i < 4; i++) st = applyPadDelta(st, { p: 0.2, a: 0.2, d: 0.1 }, 1000 + i)
-good("PAD：偏移累积与 80% 提示", padWarning(st, 1010) === PAD_WARN_TEXT, `${JSON.stringify(st.pad)} ${padWarning(st, 1010)}`)
+good("PAD：偏移只进快层并累积到 80% 提示", padWarning(st, 1010) === PAD_WARN_TEXT && st.fast.p === 0.8 && st.slow.p < 0.05, `${JSON.stringify(st.fast)} / ${JSON.stringify(st.slow)} ${padWarning(st, 1010)}`)
 st = applyPadDelta(st, { p: 0.2, a: 0.2, d: 0.1 }, 1020)
-good("PAD：到 90% 提示立刻触发释放场景", padWarning(st, 1020) === PAD_CRITICAL_TEXT, `${JSON.stringify(st.pad)} ${padWarning(st, 1020)}`)
-const beforeRelease = { ...st.pad }
+good("PAD：到 90% 提示立刻触发释放场景", padWarning(st, 1020) === PAD_CRITICAL_TEXT, `${JSON.stringify(st.fast)} ${padWarning(st, 1020)}`)
+const beforeRelease = { ...st.fast }
+const slowBefore = { ...st.slow }
 const released = releasePadState(st, 1040)
-good("PAD：释放按轴 P60%/A90%/D40%（留 40%/10%/60%）", Math.abs(released.pad.p - beforeRelease.p * 0.4) < 1e-4 && Math.abs(released.pad.a - beforeRelease.a * 0.1) < 1e-4 && Math.abs(released.pad.d - beforeRelease.d * 0.6) < 1e-4 && released.releaseCount === 1)
-good("PAD：衰减 30 分钟约为一半", (() => {
-  const s = normalizePadState({ pad: { p: 0.8, a: -0.4, d: 0.2 }, updatedAt: new Date(1000).toISOString(), lastReleaseAt: null, releaseCount: 0 }, 1000)
-  const d = decayPadState(s, 1000 + 30 * 60_000)
-  return Math.abs(d.pad.p - 0.4) < 0.01 && Math.abs(d.pad.a + 0.2) < 0.01
+good("PAD：释放只打快层，P 留 40%/A 留 10%/D 留 60%，慢层不动", Math.abs(released.fast.p - beforeRelease.p * PAD_RELEASE_KEEP.p) < 1e-4 && Math.abs(released.fast.a - beforeRelease.a * PAD_RELEASE_KEEP.a) < 1e-4 && Math.abs(released.fast.d - beforeRelease.d * PAD_RELEASE_KEEP.d) < 1e-4 && released.slow.p === slowBefore.p && released.slow.a === slowBefore.a && released.releaseCount === 1)
+good("PAD：快层约 15 分钟回落到慢层", (() => {
+  const s = decayPadState(mkState({ p: 0.8, a: 0, d: 0 }, { p: 0, a: 0, d: 0 }, 0), 15 * 60_000)
+  return s.fast.p > 0 && s.fast.p < 0.32 && Math.abs(s.fast.p - s.slow.p) < 0.06 && s.slow.p > 0.18
 })())
-good("PAD：负向低落不触发沉沦/释放提示", padWarning(normalizePadState({ pad: { p: -0.9, a: -0.5, d: -0.3 }, updatedAt: new Date(1000).toISOString() }, 1000), 1010) === "")
-good("PAD：混合符号只看正向峰值（负向主导不提示，正向够高仍提示）", padWarning(normalizePadState({ pad: { p: 0.5, a: -0.9, d: 0 }, updatedAt: new Date(1000).toISOString() }, 1000), 1010) === "" && padWarning(normalizePadState({ pad: { p: 0.85, a: -0.9, d: 0 }, updatedAt: new Date(1000).toISOString() }, 1000), 1010) === PAD_WARN_TEXT)
-good("PAD：单轮每轴最多偏移 ±0.25", (() => {
+good("PAD：差值半衰期约 3.5 分钟（15min 贴齐的根源）", (() => {
+  const start = mkState({ p: 0.8, a: 0, d: 0 }, { p: 0, a: 0, d: 0 }, 0)
+  const d = decayPadState(start, PAD_FAST_HALF_LIFE_MS)
+  return Math.abs((d.fast.p - d.slow.p) / 0.8 - 0.5) < 0.03
+})())
+good("PAD：慢层耦合后真实半衰期 2 小时，8 小时约剩 1/16", (() => {
+  const start = mkState({ p: 1, a: 0, d: 0 }, { p: 1, a: 0, d: 0 }, 0)
+  const h2 = decayPadState(start, PAD_SLOW_HALF_LIFE_MS)
+  const h8 = decayPadState(start, 8 * 3600_000)
+  return Math.abs(h2.slow.p - 0.5) < 0.03 && Math.abs(h8.slow.p - 1 / 16) < 0.02 && Math.abs(h8.fast.p - h8.slow.p) < 0.02
+})())
+good("PAD：慢层约 8 小时回落到基准附近", (() => {
+  const s = decayPadState(mkState({ p: 0.8, a: 0, d: 0 }, { p: 0.3, a: 0, d: 0 }, 0), 8 * 3600_000)
+  return s.fast.p < 0.15 && s.slow.p < 0.15 && Math.abs(s.fast.p - s.slow.p) < 0.02
+})())
+good("PAD：不应期——快层低于慢层时被张力缓缓拉回、慢层略降", (() => {
+  const start = mkState({ p: 0.1, a: 0, d: 0 }, { p: 0.5, a: 0, d: 0 }, 0)
+  const mid = decayPadState(start, 60_000)
+  const aligned = decayPadState(start, 15 * 60_000)
+  return mid.fast.p > start.fast.p && mid.slow.p < start.slow.p && Math.abs(aligned.fast.p - aligned.slow.p) < 0.06
+})())
+good("PAD：偏移只进快层，慢层保持不变", (() => {
+  const start = mkState({ p: 0.2, a: 0.1, d: 0 }, { p: 0.3, a: 0.2, d: 0.1 }, 1000)
+  const next = applyPadDelta(start, { p: 0.25, a: -0.25, d: 0.1 }, 1000)
+  return next.fast.p === 0.45 && next.fast.a === -0.15 && next.fast.d === 0.1 && next.slow.p === 0.3 && next.slow.a === 0.2 && next.slow.d === 0.1
+})())
+good("PAD：释放同一时刻只打快层，慢层原样", (() => {
+  const start = mkState({ p: 0.8, a: 0.9, d: 0.5 }, { p: 0.3, a: 0.3, d: 0.2 }, 1000)
+  const rel = releasePadState(start, 1000)
+  return Math.abs(rel.fast.p - 0.32) < 1e-9 && Math.abs(rel.fast.a - 0.09) < 1e-9 && Math.abs(rel.fast.d - 0.3) < 1e-9 && rel.slow.p === 0.3 && rel.slow.a === 0.3 && rel.slow.d === 0.2
+})())
+good("PAD：张力参数与常量", PAD_FAST_HALF_LIFE_MS === 3.5 * 60_000 && PAD_SLOW_HALF_LIFE_MS === 2 * 3600_000 && PAD_SLOW_COUPLING === 0.3)
+good("PAD：v2 旧状态迁移为快层=旧 pad、慢层=30%", (() => {
+  const s = normalizePadState({ version: 2, pad: { p: 0.5, a: 0.2, d: -0.1 }, updatedAt: new Date(0).toISOString(), lastReleaseAt: null, releaseCount: 0 }, 0)
+  return s.version === 3 && s.fast.p === 0.5 && Math.abs(s.slow.p - 0.15) < 1e-9 && s.slow.a === 0.06
+})())
+good("PAD：负向低落不触发沉沦/释放提示", padWarning(mkState({ p: -0.9, a: -0.5, d: -0.3 }), 1010) === "")
+good("PAD：混合符号只看正向峰值（负向主导不提示，正向够高仍提示）", padWarning(mkState({ p: 0.5, a: -0.9, d: 0 }), 1010) === "" && padWarning(mkState({ p: 0.85, a: -0.9, d: 0 }), 1010) === PAD_WARN_TEXT)
+good("PAD：单轮每轴最多偏移 ±0.25（加到快层）", (() => {
   const s = applyPadDelta(emptyPadState(1000), { p: 9, a: -9, d: 0.1 }, 1000)
-  return s.pad.p === 0.25 && s.pad.a === -0.25 && s.pad.d === 0.1
+  return s.fast.p === 0.25 && s.fast.a === -0.25 && s.fast.d === 0.1 && s.slow.p === 0
 })())
 good("PAD：轻微唤醒按方向匹配", (() => {
   const got = padEmotion({ p: 0, a: 0.2, d: 0 })
@@ -150,59 +189,70 @@ good("PAD：非有限数/越界输入安全钳制", (() => {
   const big = padEmotion({ p: 5, a: 5, d: 5 })
   return inf.label === "平静" && inf.percent === 0 && nan.label === "平静" && big.percent === 100 && big.level === "强烈" && Number.isFinite(big.intensity)
 })())
-good("PAD：冷却期内抑制 90% 临界提示", padWarning(normalizePadState({ pad: { p: 0.9, a: 0.9, d: 0.2 }, updatedAt: new Date(2000).toISOString(), lastReleaseAt: new Date(2000).toISOString() }, 3000), 3000) === PAD_WARN_TEXT)
-good("PAD：展示文档可生成且保留最近更新时间", (() => {
+good("PAD：冷却期内抑制 90% 临界提示", padWarning(mkState({ p: 0.9, a: 0.9, d: 0.2 }, { p: 0, a: 0, d: 0 }, 2000, { lastReleaseAt: new Date(2000).toISOString() }), 3000) === PAD_WARN_TEXT)
+good("PAD：展示文档含当前/背景且保留最近更新时间", (() => {
   const doc1 = renderPadDoc(st, 1040)
   const doc2 = renderPadDoc(st, 999_999)
   const t1 = (doc1.match(/最近更新：.*/) || [""])[0]
   const t2 = (doc2.match(/最近更新：.*/) || [""])[0]
-  return doc1.includes("当前情绪") && doc1.includes("PAD") && t1 === t2 && t1 !== "最近更新：无"
+  return doc1.includes("当前情绪") && doc1.includes("PAD") && doc1.includes("背景：") && t1 === t2 && t1 !== "最近更新：无"
 })())
-good("PAD 轨迹：按半衰期衰减、事件跳变、释放标记与时间窗", (() => {
+good("PAD 轨迹：两层衰减、事件跳变、释放标记与时间窗", (() => {
   const now = 10_000_000
   const h = 3600_000
   const ev = [
-    { t: new Date(now - 2 * h).toISOString(), pad: { p: 0.2, a: 0.1, d: 0 } },
-    { t: new Date(now - h).toISOString(), pad: { p: 0.8, a: 0.6, d: 0.2 } },
-    { t: new Date(now - 30 * 60_000).toISOString(), pad: { p: 0.4, a: 0.3, d: 0.1 }, kind: "release" },
+    { t: new Date(now - 2 * h).toISOString(), fast: { p: 0.2, a: 0.1, d: 0 }, slow: { p: 0.05, a: 0.02, d: 0 } },
+    { t: new Date(now - h).toISOString(), fast: { p: 0.8, a: 0.6, d: 0.2 }, slow: { p: 0.2, a: 0.15, d: 0.05 } },
+    { t: new Date(now - 30 * 60_000).toISOString(), fast: { p: 0.4, a: 0.3, d: 0.1 }, slow: { p: 0.3, a: 0.2, d: 0.08 }, kind: "release" },
   ]
   const s = buildPadSeries(ev, { hours: 24, now })
   const evPts = s.points.filter((x) => x.ev)
   const rel = s.points.find((x) => x.kind === "release")
   const first = s.points[0]
   const last = s.points[s.points.length - 1]
-  return s.from === now - 24 * h && s.to === now && evPts.length === 3 && !!rel && rel.label && first.p === 0 && Math.abs(last.p - 0.2) < 0.01 && last.t === new Date(now).toISOString()
+  return s.from === now - 24 * h && s.to === now && evPts.length === 3 && !!rel && rel.label && first.p === 0 && typeof first.sp === "number" && last.t === new Date(now).toISOString() && last.sp > 0 && Math.abs(last.p - last.sp) < 0.05
 })())
-good("PAD 轨迹：时间窗过滤旧事件并从窗口前状态衰减起步", (() => {
+good("PAD 轨迹：时间窗过滤旧事件并从窗口前两层状态起步", (() => {
   const now = 10_000_000
   const h = 3600_000
-  const s = buildPadSeries([{ t: new Date(now - 2 * h).toISOString(), pad: { p: 0.8, a: 0, d: 0 } }], { hours: 1, now })
+  const s = buildPadSeries([{ t: new Date(now - 2 * h).toISOString(), fast: { p: 0.8, a: 0, d: 0 }, slow: { p: 0, a: 0, d: 0 } }], { hours: 1, now })
   const first = s.points[0]
   const last = s.points[s.points.length - 1]
-  // 2h 前 0.8，衰减到 1h 前是 0.2，再过 1h 是 0.05
-  return Math.abs(first.p - 0.2) < 0.01 && Math.abs(last.p - 0.05) < 0.01 && !s.points.some((x) => x.ev)
+  return first.p > first.sp && first.p < 0.8 && first.sp > 0 && last.t === new Date(now).toISOString() && Math.abs(last.p - last.sp) < 0.05 && !s.points.some((x) => x.ev)
 })())
 good("PAD 轨迹：空事件/未来事件/时间戳去重/边界事件", (() => {
   const now = 10_000_000, h = 3600_000
   const empty = buildPadSeries([], { hours: 6, now })
-  const future = buildPadSeries([{ t: new Date(now + h).toISOString(), pad: { p: 0.9, a: 0.9, d: 0.9 } }], { hours: 6, now })
+  const future = buildPadSeries([{ t: new Date(now + h).toISOString(), fast: { p: 0.9, a: 0.9, d: 0.9 }, slow: { p: 0.9, a: 0.9, d: 0.9 } }], { hours: 6, now })
   const s = buildPadSeries([
-    { t: new Date(now - h).toISOString(), pad: { p: 0.4, a: 0.2, d: 0.1 } },
-    { t: new Date(now - h).toISOString(), pad: { p: 0.5, a: 0.3, d: 0.2 } },
-    { t: new Date(now).toISOString(), pad: { p: 0.3, a: 0.1, d: 0.05 } },
+    { t: new Date(now - h).toISOString(), fast: { p: 0.4, a: 0.2, d: 0.1 }, slow: { p: 0.1, a: 0.05, d: 0 } },
+    { t: new Date(now - h).toISOString(), fast: { p: 0.5, a: 0.3, d: 0.2 }, slow: { p: 0.2, a: 0.1, d: 0.05 } },
+    { t: new Date(now).toISOString(), fast: { p: 0.3, a: 0.1, d: 0.05 }, slow: { p: 0.25, a: 0.09, d: 0.04 } },
   ], { hours: 1, now })
   const atFrom = s.points.find((x) => x.ev && x.t === new Date(now - h).toISOString())
   const atNow = s.points.filter((x) => x.ev && x.t === new Date(now).toISOString())
-  return empty.points.every((x) => x.p === 0 && x.a === 0 && x.d === 0) && empty.points.length >= 2 &&
-    future.points.every((x) => x.p === 0) && future.points.length >= 2 &&
-    atFrom && atFrom.p === 0.5 && atNow.length === 1 && atNow[0].p === 0.3
+  return empty.points.every((x) => x.p === 0 && x.a === 0 && x.d === 0 && x.sp === 0) && empty.points.length >= 2 &&
+    future.points.every((x) => x.p === 0 && x.sp === 0) && future.points.length >= 2 &&
+    atFrom && atFrom.p === 0.5 && atFrom.sp === 0.2 && atNow.length === 1 && atNow[0].p === 0.3 && atNow[0].sp === 0.25
 })())
-good("PAD 轨迹：长间隔按半衰期细分，30 分钟约到一半", (() => {
+good("PAD 轨迹：快层约 15 分钟贴到慢层，采样足够细", (() => {
   const now = 10_000_000, h = 3600_000
-  const s = buildPadSeries([{ t: new Date(now - 5 * h).toISOString(), pad: { p: 0.8, a: 0, d: 0 } }], { hours: 6, now })
-  const target = now - 5 * h + 30 * 60_000
-  const hit = s.points.find((x) => Math.abs(Date.parse(x.t) - target) <= 1)
-  return !!hit && Math.abs(hit.p - 0.4) < 0.01 && s.points.filter((x) => !x.ev).length >= 20
+  const t0 = now - 5 * h
+  const s = buildPadSeries([{ t: new Date(t0).toISOString(), fast: { p: 0.8, a: 0, d: 0 }, slow: { p: 0, a: 0, d: 0 } }], { hours: 6, now })
+  const target = t0 + 15 * 60_000
+  const hit = s.points.filter((x) => !x.ev).reduce((a, b) => (Math.abs(Date.parse(b.t) - target) < Math.abs(Date.parse(a.t) - target) ? b : a))
+  return Math.abs(Date.parse(hit.t) - target) <= 2 * 60_000 && Math.abs(hit.p - hit.sp) < 0.06 && s.points.filter((x) => !x.ev).length >= 20
+})())
+good("PAD 轨迹：旧 {t,pad} 历史兼容（slow=0.3*fast）", (() => {
+  const now = 3_600_000
+  const s = buildPadSeries([{ t: new Date(0).toISOString(), pad: { p: 0.5, a: 0.2, d: 0 } }], { hours: 1, now })
+  const ev = s.points.find((x) => x.ev)
+  return !!ev && ev.p === 0.5 && ev.sp === 0.15 && ev.sa === 0.06 && ev.sd === 0
+})())
+good("PAD 轨迹：hours=168 长窗口采样仍然够密", (() => {
+  const now = 168 * 3600_000
+  const s = buildPadSeries([{ t: new Date(0).toISOString(), fast: { p: 0.8, a: 0, d: 0 }, slow: { p: 0, a: 0, d: 0 } }], { hours: 168, now })
+  return s.points.length >= 90 && s.points[s.points.length - 1].p < 0.01
 })())
 good("PAD 轨迹：hours 小于 1 时与接口一致按 1 小时", (() => {
   const now = 10_000_000
@@ -245,12 +295,16 @@ good("情绪：归档与时间线按通道剥离 reply/pad", EXT.includes('if (r
 good("情绪：QQ 桥接只对 QQ 私聊剥离 reply，空结构化回复兜底", QQBRIDGE.includes("this.channel === \"qq\" ? visibleReply(rawText) : rawText") && QQBRIDGE.includes("emptyStructured") && QQBRIDGE.includes("collected.push(\"……\")"))
 good("情绪：释放带冷却校验", EXT.includes("padReleaseCooldownRemaining(loaded.state, now)") && EXT.includes("刚释放过，还在冷却中"))
 good("情绪：每日回顾提示改成 PAD 语义", !EXT.includes("心情用 mood 工具维护（到期自动失效") && EXT.includes("情绪由 PAD 状态后台维护"))
-good("情绪：lwboard 用 PAD 状态生成概览情绪", LWBOARD.includes('join(WORLD, "identity", "情绪.json")') && LWBOARD.includes("padWarning(st, now)") && LWBOARD.includes("emotionLabelText"))
-good("情绪：PAD 历史落盘与释放标记", EXT.includes('const EMOTION_HISTORY_FILE = join(IDENTITY_DIR, "情绪-历史.jsonl")') && EXT.includes("appendEmotionHistory(state, kind)") && EXT.includes('persistEmotionState(next, "release")'))
+good("情绪：lwboard 用 PAD 状态生成概览情绪（快层当前 + 慢层标签）", LWBOARD.includes('join(WORLD, "identity", "情绪.json")') && LWBOARD.includes("padWarning(st, now)") && LWBOARD.includes("emotionLabelText") && LWBOARD.includes("slowLabel") && LWBOARD.includes("st.fast"))
+good("情绪：PAD 历史落盘两层与释放标记", EXT.includes('const EMOTION_HISTORY_FILE = join(IDENTITY_DIR, "情绪-历史.jsonl")') && EXT.includes("appendEmotionHistory(state, kind)") && EXT.includes("fast: state.fast, slow: state.slow") && EXT.includes('persistEmotionState(next, "release")'))
+good("情绪：张力模型只把偏移加到快层、释放只打快层", EXT.includes("applyPadDelta(loaded.state, delta)") && EXT.includes("releasePadState(loaded.state, now)") && EXT.includes("背景心情保留"))
 good("情绪：lwboard 暴露 /api/emotion 轨迹接口", LWBOARD.includes('url.pathname === "/api/emotion"') && LWBOARD.includes("buildPadSeries(events") && LWBOARD.includes('join(WORLD, "identity", "情绪-历史.jsonl")') && LWBOARD.includes("points: series.points"))
 good("看板：此刻模块用 PAD 三维图替换短期印象", BOARD.includes('id="pad-chart"') && BOARD.includes('id="pad-range"') && BOARD.includes("padProject") && BOARD.includes("/api/emotion?hours=") && BOARD.includes("renderEmotionSnapshot") && !BOARD.includes('id="now-imps"') && !BOARD.includes("loadNowImps"))
-good("看板：三维图有请求乱序/悬停刷新保护与不可见暂停", BOARD.includes("padReqSeq") && BOARD.includes("if (seq !== padReqSeq || reqHours !== PAD_VIEW.hours) return") && BOARD.includes("setPadHover(null)") && BOARD.includes("h.pt === padHover.pt") && BOARD.includes("IntersectionObserver"))
-good("看板：三维图拖动方向正确且精细绘制（渐变/刻度/箭头/投影）", BOARD.includes("padYaw = padDrag.yaw - dx * 0.008") && !BOARD.includes("padYaw = padDrag.yaw + dx") && BOARD.includes("Array.isArray(c1) ? c1 : padRgb(c1)") && BOARD.includes("padRgbCss") && BOARD.includes("BUCKETS = 12") && BOARD.includes("arrow({ p: 1, a: 0, d: 0 }") && BOARD.includes("ctx.setLineDash([2, 3])") && BOARD.includes("Math.min(3, window.devicePixelRatio || 1)"))
+good("看板：此刻展示背景慢层（文案/状态条刻度/三维虚线）", BOARD.includes('id="now-mood-bg"') && BOARD.includes('id="pad-p-slow"') && BOARD.includes("背景慢层") && BOARD.includes("slowPts") && BOARD.includes("慢层 P/A/D"))
+good("看板：三维图有请求乱序/悬停刷新保护与不可见暂停", BOARD.includes("padReqSeq") && BOARD.includes("if (seq !== padReqSeq || reqHours !== PAD_VIEW.hours) return") && BOARD.includes("setPadHover(null)") && BOARD.includes("x.pt === padHover.pt") && BOARD.includes("IntersectionObserver"))
+good("看板：三维图拖动方向与精细绘制（渐变球面/无方框/投影/流光）", BOARD.includes("padYaw = padDrag.yaw - dx * 0.008") && !BOARD.includes("padYaw = padDrag.yaw + dx") && BOARD.includes("Array.isArray(c1) ? c1 : padRgb(c1)") && BOARD.includes("padRgbCss") && BOARD.includes("BUCKETS = 18") && BOARD.includes("sphereGuides") && BOARD.includes("padGlowDot") && BOARD.includes("createLinearGradient") && BOARD.includes("Math.min(3, window.devicePixelRatio || 1)") && !BOARD.includes("face([{"))
+good("看板：三维图支持放大查看/重置视角/快慢层开关", BOARD.includes('id="pad-expand"') && BOARD.includes('id="pad-reset"') && BOARD.includes('id="pad-layers"') && BOARD.includes('data-layer="fast"') && BOARD.includes('data-layer="slow"') && BOARD.includes("PAD_LAYERS") && BOARD.includes("padSetExpanded") && BOARD.includes("padSyncLayerButtons") && BOARD.includes(".now-chart.expanded{"))
+good("看板：三维图复审修复（自适应包围盒/三维阈值角/图层tooltip/全屏关闭联动/键盘读数）", BOARD.includes("const anchors = []") && BOARD.includes("const tTh = 0.8 / R") && BOARD.includes("layerName = isSlow") && BOARD.includes('setAttribute("role", "dialog")') && BOARD.includes('setAttribute("aria-modal", "true")') && BOARD.includes("if (padExpanded) padSetExpanded(false)") && BOARD.includes("timeFracAt") && BOARD.includes('tabindex="0"') && BOARD.includes('addEventListener("keydown"') && BOARD.includes('aria-pressed="false"'))
 
 // —— 系统提示词源码断言 ——
 good("系统提示词：常量与注入标签", EXT.includes('const SYSTEM_PROMPT_FILE = join(IDENTITY_DIR, "系统提示词.md")') && EXT.includes('const SYSTEM_PROMPT_MARK = "## 系统提示词"'))
@@ -291,6 +345,7 @@ try {
 
   const calm = await get("/api/overview")
   good("概览情绪：无状态时显示平静", calm.mood === "平静", JSON.stringify(calm.mood))
+  good("概览情绪：慢层过低时慢层标签为空（与状态行口径一致）", calm.emotion?.state?.slowLabel === "" && typeof calm.emotion?.state?.slow?.p === "number", JSON.stringify(calm.emotion?.state && { slowLabel: calm.emotion.state.slowLabel }))
 
   const now = Date.now()
   const emoFile = join(identity, "情绪.json")
@@ -301,17 +356,17 @@ try {
   writeFileSync(emoFile, JSON.stringify({ version: 2, pad: { p: 0.7, a: 0.92, d: 0.2 }, updatedAt: new Date(now).toISOString(), lastReleaseAt: null, releaseCount: 0 }, null, 2))
   const crit = await get("/api/overview")
   good("概览情绪：90% 显示临界提示", String(crit.mood).includes(PAD_CRITICAL_TEXT), JSON.stringify(crit.mood))
-  good("概览情绪：结构化快照含三轴/阈值/提示", crit.emotion?.state?.label === "兴奋" && crit.emotion.state.percent >= 90 && crit.emotion.state.warning === PAD_CRITICAL_TEXT && typeof crit.emotion.state.pad?.p === "number", JSON.stringify(crit.emotion).slice(0, 260))
+  good("概览情绪：结构化快照含快慢两层/阈值/提示", crit.emotion?.state?.label === "兴奋" && crit.emotion.state.percent >= 90 && crit.emotion.state.warning === PAD_CRITICAL_TEXT && typeof crit.emotion.state.pad?.p === "number" && typeof crit.emotion.state.slow?.p === "number" && typeof crit.emotion.state.slowLabel === "string", JSON.stringify(crit.emotion).slice(0, 260))
 
   const historyFile = join(identity, "情绪-历史.jsonl")
   writeFileSync(historyFile, [
-    JSON.stringify({ t: new Date(now - 2 * 3600_000).toISOString(), pad: { p: 0.3, a: 0.1, d: 0 } }),
-    JSON.stringify({ t: new Date(now - 3600_000).toISOString(), pad: { p: 0.7, a: 0.6, d: 0.2 } }),
-    JSON.stringify({ t: new Date(now - 30 * 60_000).toISOString(), pad: { p: 0.3, a: 0.2, d: 0.1 }, kind: "release" }),
+    JSON.stringify({ t: new Date(now - 2 * 3600_000).toISOString(), fast: { p: 0.3, a: 0.1, d: 0 }, slow: { p: 0.1, a: 0.03, d: 0 } }),
+    JSON.stringify({ t: new Date(now - 3600_000).toISOString(), fast: { p: 0.7, a: 0.6, d: 0.2 }, slow: { p: 0.25, a: 0.2, d: 0.07 } }),
+    JSON.stringify({ t: new Date(now - 30 * 60_000).toISOString(), fast: { p: 0.3, a: 0.2, d: 0.1 }, slow: { p: 0.25, a: 0.18, d: 0.08 }, kind: "release" }),
   ].join("\n") + "\n")
   const emo = await get("/api/emotion?hours=24")
   const emo1 = await get("/api/emotion?hours=1")
-  good("情绪接口：返回当前状态 + 三维轨迹点", emo.ok === true && emo.hasData === true && emo.points?.length > 5 && emo.points.some((x) => x.ev) && emo.points.some((x) => x.kind === "release") && emo.points.every((x) => typeof x.label === "string") && emo.range?.hours === 24, JSON.stringify(emo).slice(0, 260))
+  good("情绪接口：返回当前状态 + 两层三维轨迹点", emo.ok === true && emo.hasData === true && emo.points?.length > 5 && emo.points.some((x) => x.ev) && emo.points.some((x) => x.kind === "release") && emo.points.every((x) => typeof x.label === "string" && typeof x.sLabel === "string" && typeof x.p === "number" && typeof x.sp === "number") && emo.range?.hours === 24 && emo.fastHalfLifeMinutes === 3.5 && emo.slowHalfLifeMinutes === 120, JSON.stringify(emo).slice(0, 260))
   good("情绪接口：时间范围可切换", emo1.range?.hours === 1 && emo1.points.length > 0 && emo1.points[0].t !== emo.points[0].t, JSON.stringify(emo1.range))
   const badHours = await get("/api/emotion?hours=abc")
   const zeroHours = await get("/api/emotion?hours=0")
@@ -329,7 +384,7 @@ try {
   good("情绪接口：窗口内无事件/非零值时不冒充有数据", outside.ok === true && outside.hasData === false && outside.points.length > 0, JSON.stringify({ has: outside.hasData, n: outside.points?.length }))
   try { rmSync(historyFile) } catch { /* ignore */ }
   const noData = await get("/api/emotion?hours=6")
-  good("情绪接口：无状态无历史时降级为无数据", noData.ok === true && noData.hasData === false && noData.points.length > 0 && noData.points.every((x) => x.p === 0 && x.a === 0 && x.d === 0), JSON.stringify({ has: noData.hasData }))
+  good("情绪接口：无状态无历史时降级为无数据", noData.ok === true && noData.hasData === false && noData.points.length > 0 && noData.points.every((x) => x.p === 0 && x.a === 0 && x.d === 0 && x.sp === 0 && x.sa === 0 && x.sd === 0), JSON.stringify({ has: noData.hasData }))
 
   const empty = await get("/api/system-prompt")
   good("系统提示词：空文件读取", empty.ok === true && empty.text === "" && empty.maxChars === 4000, JSON.stringify(empty))
