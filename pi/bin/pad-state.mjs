@@ -147,32 +147,33 @@ export function padReleaseCooldownRemaining(state, now = Date.now()) {
 // PAD 情绪词坐标表：严格采用 ALMA 模型的 24 个 OCC 情绪及其 PAD 坐标
 // （Gebhard 2005, "ALMA – A Layered Model of Affect", Table 2: Mapping of OCC emotions into PAD space）。
 // 坐标是 [-1,1] 的 P/A/D 绝对中心点；按固定锚点最近邻匹配，强度另由 level 表示。
-// 注：ALMA 原表中 痛苦/怜悯、懊悔/羞愧 坐标相同，最近邻只会命中先出现的那个。
+// 注：ALMA 原表中 苦恼/怜悯、懊悔/羞愧 坐标相同，最近邻只会命中先出现的那个。
+// en 为 ALMA/OCC 英文原名，词表展示时以「中文（English）」呈现；label 仍只放中文，供状态行/看板使用。
 export const PAD_EMOTION_LABELS = [
-  { label: "钦佩", p: 0.5, a: 0.3, d: -0.2 },       // Admiration
-  { label: "愤怒", p: -0.51, a: 0.59, d: 0.25 },    // Anger
-  { label: "反感", p: -0.4, a: 0.2, d: 0.1 },       // Disliking
-  { label: "失望", p: -0.3, a: 0.1, d: -0.4 },      // Disappointment
-  { label: "痛苦", p: -0.4, a: -0.2, d: -0.5 },     // Distress
-  { label: "恐惧", p: -0.64, a: 0.6, d: -0.43 },    // Fear
-  { label: "担忧成真", p: -0.5, a: -0.3, d: -0.7 }, // FearsConfirmed
-  { label: "幸灾乐祸", p: 0.3, a: -0.3, d: -0.1 },  // Gloating
-  { label: "满足", p: 0.6, a: 0.5, d: 0.4 },        // Gratification
-  { label: "感激", p: 0.4, a: 0.2, d: -0.3 },       // Gratitude
-  { label: "为他高兴", p: 0.4, a: 0.2, d: 0.2 },    // HappyFor
-  { label: "憎恨", p: -0.6, a: 0.6, d: 0.3 },       // Hate
-  { label: "希望", p: 0.2, a: 0.2, d: -0.1 },       // Hope
-  { label: "快乐", p: 0.4, a: 0.2, d: 0.1 },        // Joy
-  { label: "喜欢", p: 0.4, a: 0.16, d: -0.24 },     // Liking
-  { label: "爱", p: 0.3, a: 0.1, d: 0.2 },          // Love
-  { label: "怜悯", p: -0.4, a: -0.2, d: -0.5 },     // Pity
-  { label: "自豪", p: 0.4, a: 0.3, d: 0.3 },        // Pride
-  { label: "宽慰", p: 0.2, a: -0.3, d: 0.4 },       // Relief
-  { label: "懊悔", p: -0.3, a: 0.1, d: -0.6 },      // Remorse
-  { label: "责备", p: -0.3, a: -0.1, d: 0.4 },      // Reproach
-  { label: "怨恨", p: -0.2, a: -0.3, d: -0.2 },     // Resentment
-  { label: "满意", p: 0.3, a: -0.2, d: 0.4 },       // Satisfaction
-  { label: "羞愧", p: -0.3, a: 0.1, d: -0.6 },      // Shame
+  { label: "钦佩", en: "Admiration", p: 0.5, a: 0.3, d: -0.2 },
+  { label: "愤怒", en: "Anger", p: -0.51, a: 0.59, d: 0.25 },
+  { label: "反感", en: "Disliking", p: -0.4, a: 0.2, d: 0.1 },
+  { label: "失望", en: "Disappointment", p: -0.3, a: 0.1, d: -0.4 },
+  { label: "苦恼", en: "Distress", p: -0.4, a: -0.2, d: -0.5 },
+  { label: "恐惧", en: "Fear", p: -0.64, a: 0.6, d: -0.43 },
+  { label: "担忧成真", en: "FearsConfirmed", p: -0.5, a: -0.3, d: -0.7 },
+  { label: "幸灾乐祸", en: "Gloating", p: 0.3, a: -0.3, d: -0.1 },
+  { label: "满足", en: "Gratification", p: 0.6, a: 0.5, d: 0.4 },
+  { label: "感激", en: "Gratitude", p: 0.4, a: 0.2, d: -0.3 },
+  { label: "欣慰", en: "HappyFor", p: 0.4, a: 0.2, d: 0.2 },
+  { label: "憎恨", en: "Hate", p: -0.6, a: 0.6, d: 0.3 },
+  { label: "希望", en: "Hope", p: 0.2, a: 0.2, d: -0.1 },
+  { label: "开心", en: "Joy", p: 0.4, a: 0.2, d: 0.1 },
+  { label: "喜欢", en: "Liking", p: 0.4, a: 0.16, d: -0.24 },
+  { label: "爱", en: "Love", p: 0.3, a: 0.1, d: 0.2 },
+  { label: "怜悯", en: "Pity", p: -0.4, a: -0.2, d: -0.5 },
+  { label: "自豪", en: "Pride", p: 0.4, a: 0.3, d: 0.3 },
+  { label: "宽慰", en: "Relief", p: 0.2, a: -0.3, d: 0.4 },
+  { label: "懊悔", en: "Remorse", p: -0.3, a: 0.1, d: -0.6 },
+  { label: "责备", en: "Reproach", p: -0.3, a: -0.1, d: 0.4 },
+  { label: "怨恨", en: "Resentment", p: -0.2, a: -0.3, d: -0.2 },
+  { label: "满意", en: "Satisfaction", p: 0.3, a: -0.2, d: 0.4 },
+  { label: "羞愧", en: "Shame", p: -0.3, a: 0.1, d: -0.6 },
 ]
 
 export function padEmotion(pad) {

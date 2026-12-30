@@ -15,6 +15,12 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.21.1] - 2026-12-30
+
+### 变更
+
+- **PAD 情绪词表译名微调**：HappyFor「为他高兴」→「欣慰」，Joy「快乐」→「开心」，Distress「痛苦」→「苦恼」；词表条目新增 `en` 字段保留 ALMA/OCC 英文原名，文档词表按「中文（English）」展示，`/api/emotion` 的 `labels` 同步带 `en`（状态行与看板仍只显示中文名）。
+
 ## [1.21.0] - 2026-12-30
 
 ### 变更
