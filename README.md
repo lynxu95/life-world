@@ -47,7 +47,7 @@
 | 记忆星图 | 看板 3D 星图：全屏、星云背景随旋转、印象连线回真实来源 |
 | 模型热切换 | `switch_model` / 看板 / `lwctl` 都能切；脚本级故障切换；`local_protect` 本地保护模式（临时只用在线）、`local_pin` 本地锁定（只留本地）——两者都按「生效会话」名单起作用 |
 | 思考档位 | 本地模型可由 AI 用 `thinking` 自己调（off/低/中/高），看板本地模型右侧也能手动换；会话卡片显示每个会话的实际档位（本地/在线都显示）；只对「生效会话」名单生效，在线不调 |
-| 情绪（PAD） | 回复上报情绪偏移：QQ 私聊按 `<inner>/<reply>` 结构在 `<inner>` 里带 `<pad>`；CLI/home 只在最终回复末尾附 `<pad>`（不带聊天结构，后台去掉标签）；后台用**快慢两层皮筋张力模型**：偏移只进快层（当前心情），快层约 15 分钟被拉回慢层（背景心情），慢层约 8 小时回基准；ALMA 24 个 OCC 情绪 PAD 坐标固定最近邻换算标签注入状态行（平静为基线兜底）；上报指令要求三轴独立、含负向锚点并强调负值只表示方向不代表不好；释放提示只看唤醒 A：≥0.6 涌动提醒、≥0.8 解锁「情感宣泄」（可选）、≥0.9 解锁「情感爆发」（可选）；`mood` 释放改为冻结 3 轮：从调用轮算起连续 3 轮快层保持极限值、心情显示「情绪宣泄中/情绪爆发中」，满 3 轮才回落（宣泄 P×0.4 / A×0.6 / D×0.4；爆发 P×0.4、A、D 直接降到 −0.3），10 分钟无新回复判失败并自然回落；`identity/情绪-历史.jsonl` 记录两层变化，看板「此刻」用可旋转缩放的 PAD 三维轨迹图展示当前轨迹与慢层虚线 |
+| 情绪（PAD） | 主回复纯文本（不再夹带 `<pad>`/`<inner>`/`<reply>`）；情绪偏移与行为提醒由常驻 `inner` 旁路根据时间线判定（每轮真实用户对话取同窗口最近 3 条 → 全新单轮会话 → 行式 `p/a/d`+`attune`，不继承人格、跟随触发窗口模型）：`p/a/d` 写入后台状态，`attune=no`（忽略用户情绪/记账讨债/较真）时后台往时间线插提醒并在各窗口下一轮优先注入；后台用**快慢两层皮筋张力模型**：偏移只进快层（当前心情），快层约 15 分钟被拉回慢层（背景心情），慢层约 8 小时回基准；ALMA 24 个 OCC 情绪 PAD 坐标固定最近邻换算标签注入状态行（平静为基线兜底）；判定提示词要求三轴独立、含负向锚点并强调负值只表示方向不代表不好；释放提示只看唤醒 A：≥0.6 涌动提醒、≥0.8 解锁「情感宣泄」（可选）、≥0.9 解锁「情绪爆发」（可选）；`mood` 释放冻结 3 轮：从调用轮算起连续 3 轮快层保持极限值、心情显示「情绪宣泄中/情绪爆发中」，满 3 轮才回落（宣泄 P×0.4 / A×0.6 / D×0.4；爆发 P×0.4、A、D 直接降到 −0.3），10 分钟无新回复判失败并自然回落；`identity/情绪-历史.jsonl` 记录两层变化，看板「此刻」用可旋转缩放的 PAD 三维轨迹图展示当前轨迹与慢层虚线；会话卡片里 `inner` 排在 `api` 和 `home` 之间 |
 | 化形（可选，默认关） | 看板「扩展功能」开启后，在线模型自动对应社区化形（deepseek=鲸鱼娘、claude=claude娘…），每轮状态行显示；本地或未登记厂商用 `form` 自己挑，看板/`identity/化形表.md` 可改映射；关着时不加任何字段，完全自由 |
 | 代码编辑 | `patch` 行级哈希编辑：只给 tag + 行号，不用抄原文；`edit` 兜底 |
 | Home Assistant | 默认关；看板填地址+令牌（存 `机密抽屉/钥匙串`），`ha` 工具查实体/调服务/让音箱说话 |
@@ -77,7 +77,7 @@
 | pi | **1.5.0+** |
 | Node | **22.19+**（pi 安装器自带；桥接/索引/看板都用它。记忆索引用 `node:sqlite`，至少要 22.13） |
 | 系统 | **Linux / macOS / WSL**（原生 Windows 走 WSL，没有原版方案） |
-| 常驻 | `tmux`（QQ 桥接和家会话跑在里面；`lwctl start` 一键拉起，不注册开机项） |
+| 常驻 | `tmux`（QQ 桥接、家会话和 `inner` 旁路跑在里面；`lwctl start` 一键拉起，不注册开机项） |
 | 可选 | `imagemagick` 或 `ffmpeg`（超大 QQ 图片自动缩）；OneBot v11 服务端（跑 QQ 桥接才需要）；Chrome（浏览器工具，没有也能用，只是少了真浏览器） |
 
 ### Linux
@@ -154,7 +154,7 @@ bash ~/.local/share/life-world/bin/start-macos.sh
 
 ### 安装脚本做了什么
 
-`./pi/install.sh --global` 会检查 pi 版本（低于 1.5.0 警告）和运行环境、建世界目录、复制颜文字库、生成世界规则（`pi/prompt/world.md`）与按需手册（`~/.local/share/life-world/help.md`）、软链扩展，并把 `browser-*`、`rpc-adapter.mjs`、`pi-qq-bridge.mjs`、`pi-home-rpc.mjs`、`lwctl`、`lwboard` 等放进 `~/.local/share/life-world/bin/`。
+`./pi/install.sh --global` 会检查 pi 版本（低于 1.5.0 警告）和运行环境、建世界目录、复制颜文字库、生成世界规则（`pi/prompt/world.md`）与按需手册（`~/.local/share/life-world/help.md`）、软链扩展，并把 `browser-*`、`rpc-adapter.mjs`、`pi-qq-bridge.mjs`、`pi-home-rpc.mjs`、`pi-inner.mjs`、`inner-core.mjs`、`pad-store.mjs`、`lwctl`、`lwboard` 等放进 `~/.local/share/life-world/bin/`。
 
 模式：`--global`（默认，所有 pi 会话加载）、`--project`（只在仓库目录生效）、`--uninstall` / `--project-uninstall`（卸载扩展，世界数据保留）。
 
@@ -162,10 +162,10 @@ bash ~/.local/share/life-world/bin/start-macos.sh
 
 ```bash
 ~/.local/share/life-world/bin/lwctl start   # 按当前平台自动挑启动脚本
-~/.local/share/life-world/bin/lwctl stop    # 停掉看板和 tmux 里的 qq / home
+~/.local/share/life-world/bin/lwctl stop    # 停掉看板和 tmux 里的 qq / home / inner
 ```
 
-`start` 不会起重复实例，但会**重启**已经开着的 qq / home 窗口（QQ 桥接会短暂断连一下）。
+`start` 不会起重复实例，但会**重启**已经开着的 qq / home / inner 窗口（QQ 桥接会短暂断连一下）。
 
 也可以用平台脚本：
 
@@ -228,7 +228,7 @@ bash ~/.local/share/life-world/bin/start-wsl.sh      # WSL（额外提示桥接�
 ~/.local/share/life-world/bin/lwctl update
 ```
 
-只做 `git fetch` + `merge --ff-only` + `install.sh`，`life-world.json`、`worlds/default`、`pi-sessions` 都不动；默认重启看板 / qq / home，加 `--no-restart` 只更新文件。仓库有未提交改动时会拒绝，先 commit / stash。
+只做 `git fetch` + `merge --ff-only` + `install.sh`，`life-world.json`、`worlds/default`、`pi-sessions` 都不动；默认重启看板 / qq / home / inner，加 `--no-restart` 只更新文件。仓库有未提交改动时会拒绝，先 commit / stash。
 
 更新失败时命令会打印旧 `HEAD`，按提示回滚即可：
 
@@ -523,6 +523,7 @@ OneBot 只监听 `127.0.0.1` 时用 SSH 隧道；同机部署直接 `ws://127.0.
 - 家会话（`home-rpc.mjs`，`LIFE_WORLD_ROLE=home`）负责：闹钟、每日回顾（默认 23 点）、早上兜底（默认 09:00 后）、桥接守护、每日快照/清理/衰减；
 - `home-rpc.mjs` 的 pi 子进程退出后自动重启（2s 起指数退避，最长 60s；稳定跑满 1 分钟重置）；
 - 家会话每次重启新建会话，连续性靠归档记忆；QQ 私聊不变。
+- 旁路 `inner`（`inner.mjs`，`lwctl restart inner`）：常驻监听时间线，每轮真实用户对话的 AI 最终回复触发；取同窗口最近 3 条送进全新单轮判定（不继承人格、跟随触发窗口模型），行式输出 `p/a/d/reason/attune`；`p/a/d` 写回 `identity/情绪.json`，`attune=no` 时后台往时间线插一条提醒（各窗口下一轮优先注入）；原始输出不进时间线，失败只记日志不影响聊天。
 
 ## 心跳
 
@@ -599,9 +600,9 @@ lwctl backup [--private]    # 世界快照到 worlds/backup（git 增量）
 lwctl backups               # 最近快照
 lwctl backup --gc           # 压缩快照仓库
 lwctl backup --reset        # 删除快照目录（手动清理）
-lwctl tail [qq|home|debug]  # 看日志
-lwctl restart [qq|home|gateway|all] # 重启常驻窗口
-lwctl start                 # 起全部常驻（看板 + tmux 里的 qq / home，按平台挑脚本）
+lwctl tail [qq|home|inner|debug]  # 看日志
+lwctl restart [qq|home|inner|gateway|all] # 重启常驻窗口
+lwctl start                 # 起全部常驻（看板 + tmux 里的 qq / home / inner，按平台挑脚本）
 lwctl stop                  # 停全部常驻
 lwctl branches [--json]     # 列可更新的远程分支（只看 pi 版分支）
 lwctl check-update --branch <分支>  # 检查目标分支（含是否需要切换分支）

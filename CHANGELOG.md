@@ -15,6 +15,21 @@
 ~/.local/share/life-world/bin/lwctl update
 ```
 
+## [1.24.0] - 2026-12-31
+
+### 重大变更
+
+- **主会话回复彻底纯文本，取消结构化输出与 PAD 标签上报**：QQ 私聊 / CLI / home 不再注入 `<inner>/<reply>` 或 `<pad>` 提示，`message_end` 不再解析标签，QQ 桥接直接发送正文（`thinking` 仍不外发，按换行拆气泡照旧，工具轮正文直接当应声）；归档 / 时间线直接留正文。删除 `pi/bin/reply-format.mjs` 及旧解析逻辑（旧会话的标签由系统提示词提示停用，不再做兜底剥离）。
+- **新增常驻旁路 `inner`（`pi/bin/inner.mjs`，类似 home）**：
+  - 盯全局时间线 `timeline.jsonl`，只对「真实用户轮的 AI 最终回复」（`real: true`）触发；取**同一窗口**最近 3 条事件（新回复 + 前两条，用 `full` 正文全文，超 4000 字截断防爆）送进一次**全新的单轮** pi 判定（`--no-session --no-tools --no-extensions --system-prompt`，不继承人格），模型跟随触发窗口当前模型；原始输出不进任何会话或时间线。
+  - 提示词（`pi/bin/inner-core.mjs`）：精准 PAD 三轴判定（三轴独立、双极锚点、负值只表示方向不代表不好、示例、±0.25 幅度）+ 第二项判定 `attune`：AI 回复有没有忽略用户情绪、自顾自记账/讨债/翻旧账/较真式争辩。
+  - 行式输出：`p=…` / `a=…` / `d=…` / `reason=…` / `attune=yes|no`；后台解析：`p/a/d` 经共享 `pi/bin/pad-store.mjs` 写入 `identity/情绪.json`（单轮 ±0.25；释放冻结期忽略，含同步完成释放的最后一轮——按事件上的 `hold` 标记跳过），`attune=no` 时后台手动往时间线插一条固定提醒事件（「快停止，你现在忽略了用户的情绪，重新把用户放在考虑的第一位。」），无冷却、每次 no 都插；下一轮的 3 条窗口自带上一轮，正好复核是否改善（yes 即停）。解析失败/超时只记日志，不影响聊天。
+  - 时间线事件新增 `full`（正文全文，超 4000 字才截断防爆；展示仍 100 字）、`model`（写下时的窗口模型）、`real`（真实用户轮最终回复）、`hold`（该轮处于释放冻结期，`inner` 跳过该轮 PAD 偏移）；`inner` 的提醒事件在时间线注入里优先展示、不占最近 10 条额度，注入行显示为「旁路 · 内心」。旁路输出绝不进时间线，只有后台插入的固定提醒会进。
+  - 情绪状态读写抽成共享 `pi/bin/pad-store.mjs`（扩展与 `inner` 同一套锁/历史/展示文档）；主会话最终回复仍照旧推进释放轮次，`mood` 工具、释放阈值/文案/三轮冻结/10 分钟超时全部不变。
+- **看板 / lwctl / 安装**：会话列表按 `api → inner → home → qq → 其它` 排序；`inner` 卡片隐藏本地/在线切换按钮、标注「自动跟随触发窗口模型」、提供重启按钮；`lwboard` 的 `/api/logs`、`/api/restart` 支持 inner，`/api/model` 对 inner 返回「自动跟随」提示；`lwctl restart inner|all`、`lwctl update` 重启列表、日志、交互菜单、安装脚本（复制 `pi-inner.mjs` / `inner-core.mjs` / `pad-store.mjs`，升级时 `rm -f` 旧 `reply-format.mjs`）同步更新；看板日志下拉增加「旁路 inner」；`inner.log` 启动 + 每 6 小时超 5MB 轮转。
+- **看板「此刻」/ALMA 词表/释放状态机**：视觉与逻辑不变；`心情.md` 头部说明改为「mood 工具与 inner 旁路维护」。
+- **测试**：`pi/tests/mood-sysprompt.test.mjs` 更新为纯文本主会话 + inner 旁路断言；新增 `pi/tests/inner.test.mjs`（假 pi 驱动的端到端：同窗口 3 条、单轮新会话、跟随模型、PAD 写入、attune=no 插提醒、attune=yes 停止、非真实用户轮不触发、状态心跳）。
+
 ## [1.23.3] - 2026-12-31
 
 ### 修复

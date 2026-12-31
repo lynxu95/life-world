@@ -1490,6 +1490,7 @@ section.now{border-radius:32px 32px 32px 12px}
                 <select id="log-target">
                   <option value="qq">QQ 桥接</option>
                   <option value="home">家会话</option>
+                  <option value="inner">旁路 inner</option>
                   <option value="debug">调试</option>
                 </select>
                 <label class="bf"><input type="checkbox" id="log-follow" checked>跟随</label>
@@ -2455,12 +2456,15 @@ function renderSessions(list, models) {
       }
       return b
     }
-    if (models?.local) act.append(mk("本地", "local"))
-    if (models?.cloud) act.append(mk("在线", "cloud"))
-    if (s.roleKey === "qq" || s.roleKey === "home" || String(s.roleKey).startsWith("group-")) {
+    const autoInner = s.roleKey === "inner"
+    if (!autoInner) {
+      if (models?.local) act.append(mk("本地", "local"))
+      if (models?.cloud) act.append(mk("在线", "cloud"))
+    }
+    if (s.roleKey === "qq" || s.roleKey === "home" || s.roleKey === "inner" || String(s.roleKey).startsWith("group-")) {
       const rb = document.createElement("button")
       rb.textContent = "重启"
-      rb.title = s.roleKey === "home" ? "重启家会话" : "重启 QQ 桥接（私聊与群会话一起重连）"
+      rb.title = s.roleKey === "home" ? "重启家会话" : s.roleKey === "inner" ? "重启 inner 旁路会话" : "重启 QQ 桥接（私聊与群会话一起重连）"
       rb.onclick = async () => {
         if (!confirm(`重启 ${s.roleKey}？会话会断开重连。`)) return
         rb.disabled = true; rb.textContent = "重启中…"
@@ -2487,6 +2491,7 @@ function renderSessions(list, models) {
       }
       act.append(ab)
     }
+    if (autoInner) act.append(Object.assign(document.createElement("span"), { className: "muted", textContent: "自动跟随触发窗口模型" }))
     if (!act.childElementCount) act.append(Object.assign(document.createElement("span"), { className: "muted", textContent: "未配置模型" }))
     card.append(top, model)
     if (busyEl) card.append(busyEl)

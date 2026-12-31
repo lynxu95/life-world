@@ -40,7 +40,12 @@ function sessions() {
     .filter((s) => s && s.roleKey && s.model)
     .filter((s) => { try { process.kill(Number(s.pid), 0); return true } catch { return false } })
     .filter((s) => Date.now() - Date.parse(s.updated || 0) < 90_000)
-    .sort((a, b) => String(a.roleKey).localeCompare(String(b.roleKey)))
+    .sort(compareRoleKeys)
+}
+function compareRoleKeys(a, b) {
+  const rank = (k) => ({ api: 0, inner: 1, home: 2, qq: 3 })[k] ?? 9
+  const ra = rank(String(a.roleKey)), rb = rank(String(b.roleKey))
+  return ra !== rb ? ra - rb : String(a.roleKey).localeCompare(String(b.roleKey))
 }
 const models = () => readJson(CONFIG_FILE, {}).models || {}
 const short = (m) => { const s = String(m || "（未就绪）"); return s.length > 46 ? `${s.slice(0, 43)}...` : s }
@@ -48,12 +53,13 @@ const short = (m) => { const s = String(m || "（未就绪）"); return s.length
 function render(list) {
   console.log("\n=== life-world 会话 ===")
   if (!list.length) {
-    console.log("（没有活跃会话；先起 pi / QQ 桥接 / 家会话）")
+    console.log("（没有活跃会话；先起 pi / QQ 桥接 / 家会话 / inner 旁路）")
     return
   }
   list.forEach((s, i) => {
     console.log(`  ${String(i + 1).padStart(2)}. ${String(s.roleKey).padEnd(16)} ${short(s.model).padEnd(48)} ${age(s.updated)}`)
   })
+  if (!list.some((s) => s.roleKey === "inner")) console.log("  ⚠ inner 旁路未在运行：情绪/attune 不会更新（lwctl restart inner）")
 }
 function describeModel(value) {
   const c = models()
@@ -62,6 +68,10 @@ function describeModel(value) {
   return value
 }
 async function applySwitch(target, value, reason) {
+  if (target === "inner") {
+    console.log("inner 自动跟随触发窗口的模型，不用手动切换")
+    return false
+  }
   const c = models()
   const resolved = value === "local" ? c.local : value === "cloud" ? c.cloud : value
   if (!resolved) {
@@ -80,7 +90,8 @@ async function applySwitch(target, value, reason) {
 
 async function menuSessions(rl) {
   while (true) {
-    const list = sessions()
+    // inner 自动跟随触发窗口模型，不提供手动切换，菜单里不列（状态里仍能看到）
+    const list = sessions().filter((s) => s.roleKey !== "inner")
     render(list)
     console.log("  0. 返回    回车. 刷新")
     const a = (await rl.question("选择会话 > ")).trim()
@@ -185,11 +196,12 @@ async function menuLogs(rl) {
     console.log("\n=== 日志 ===")
     console.log("  1. QQ 桥接")
     console.log("  2. 家会话")
-    console.log("  3. 调试")
+    console.log("  3. 旁路 inner")
+    console.log("  4. 调试")
     console.log("  0. 返回")
     const a = (await rl.question("选择 > ")).trim()
     if (a === "0" || a.toLowerCase() === "q") return
-    const which = a === "1" ? "qq" : a === "2" ? "home" : a === "3" ? "debug" : ""
+    const which = a === "1" ? "qq" : a === "2" ? "home" : a === "3" ? "inner" : a === "4" ? "debug" : ""
     if (!which) continue
     const n = Number((await rl.question("行数（默认 40）> ")).trim()) || 40
     cmdTail(which, Math.max(1, Math.min(1000, n)))
@@ -205,12 +217,14 @@ async function menuRestart(rl) {
   console.log("\n=== 重启常驻窗口 ===")
   console.log("  1. QQ 桥接")
   console.log("  2. 家会话")
-  console.log("  3. 两个都重启")
+  console.log("  3. 旁路 inner")
+  console.log("  4. 全部重启（qq + home + inner）")
   console.log("  0. 返回")
   const a = (await rl.question("选择 > ")).trim()
   if (a === "1") cmdRestart("qq")
   else if (a === "2") cmdRestart("home")
-  else if (a === "3") cmdRestart("all")
+  else if (a === "3") cmdRestart("inner")
+  else if (a === "4") cmdRestart("all")
 }
 
 async function interactive() {
@@ -293,7 +307,7 @@ function cmdUsage(days = 7) {
   const t = st.total
   console.log(`${"合计".padEnd(10)}  ${String(t.req).padStart(5)}  ${fmt(t.input).padStart(7)}  ${fmt(t.output).padStart(7)}  ${fmt(t.cacheRead).padStart(7)}`)
 }
-const LOG_FILES = { qq: "qq-bridge.log", home: "home-rpc.log", debug: "debug.log" }
+const LOG_FILES = { qq: "qq-bridge.log", home: "home-rpc.log", inner: "inner.log", debug: "debug.log" }
 function cmdTail(which, n) {
   const name = LOG_FILES[which] || LOG_FILES.qq
   const file = join(ROOT, name)
@@ -352,6 +366,12 @@ function cmdRestart(target) {
     : `${shq(join(process.env.HOME || "", ".local/bin"))}:${shq(join(process.env.HOME || "", ".pi/agent/bin"))}:`
   const results = []
   const run = (name, script) => {
+    // 脚本不存在时别假装起成功（tmux new-window 只反映建窗成功）
+    const scriptPath = join(ROOT, "bin", script)
+    if (!existsSync(scriptPath)) {
+      results.push({ name, ok: false, err: `缺少 ${scriptPath}，先跑一次 pi/install.sh 重装脚本` })
+      return
+    }
     // 每个窗口按自己的 role 判断：名单外的一律用基线模型，不吃锁
     const windowModel = roleManaged(name) ? model : baseModel
     // 用当前 node 的绝对路径：tmux 窗口里的 PATH 不一定是调用方的
@@ -369,6 +389,7 @@ function cmdRestart(target) {
   }
   if (target === "qq" || target === "all") run("qq", "pi-qq-bridge.mjs")
   if (target === "home" || target === "all") run("home", "pi-home-rpc.mjs")
+  if (target === "inner" || target === "all") run("inner", "pi-inner.mjs")
   // 网关默认关着：只有配置里打开时才起；显式 restart gateway 但没开时直接说一声
   let gatewayOn = false
   try { gatewayOn = JSON.parse(readFileSync(join(ROOT, "life-world.json"), "utf8")).gateway?.enabled === true } catch { /* ignore */ }
@@ -377,7 +398,7 @@ function cmdRestart(target) {
   for (const r of results) {
     console.log(`${r.ok ? "✓" : "✗"} ${r.name}${r.ok ? "" : "：" + (r.err || "tmux 执行失败")}`)
   }
-  if (!results.length) { console.log("目标只能是 qq / home / gateway / all（gateway 关闭时 all 不含它）"); return false }
+  if (!results.length) { console.log("目标只能是 qq / home / inner / gateway / all（gateway 关闭时 all 不含它）"); return false }
   return results.every((r) => r.ok)
 }
 
@@ -718,9 +739,9 @@ function cmdUpdate(args = []) {
   else if (before && after) console.warn("⚠ life-world.json 哈希变了，检查 install 是否动了配置")
   else console.log("（没有 life-world.json，未做哈希对比）")
   console.log(`✓ 已更新到 ${neu.slice(0, 7)}；数据在 ${join(ROOT, "worlds/default")}，配置在 ${cfg}，均未改动。`)
-  if (noRestart) { console.log("按 --no-restart 跳过重启；下次 pi / qq / home 启动时生效。"); return finish(true, `已更新到 ${neu.slice(0, 7)}（未重启）`) }
+  if (noRestart) { console.log("按 --no-restart 跳过重启；下次 pi / qq / home / inner 启动时生效。"); return finish(true, `已更新到 ${neu.slice(0, 7)}（未重启）`) }
   const self = process.argv[1]
-  for (const sub of [["board", "restart"], ["restart", "qq"], ["restart", "home"], ["restart", "gateway"]]) {
+  for (const sub of [["board", "restart"], ["restart", "qq"], ["restart", "home"], ["restart", "inner"], ["restart", "gateway"]]) {
     const r = spawnSync(process.execPath, [self, ...sub], { stdio: "inherit", env: process.env })
     if (r.status !== 0) console.warn(`⚠ lwctl ${sub.join(" ")} 失败（exit ${r.status}）`)
   }
@@ -931,6 +952,7 @@ if (!cmd && stdin.isTTY) {
   const list = sessions()
   if (!list.length) { console.log("没有活跃会话。"); process.exit(0) }
   for (const s of list) console.log(`${String(s.roleKey).padEnd(16)} ${short(s.model).padEnd(48)} ${age(s.updated)}`)
+  if (!list.some((s) => s.roleKey === "inner")) console.log("⚠ inner 旁路未在运行：情绪/attune 不会更新（lwctl restart inner）")
 } else if (cmd === "targets") {
   const names = [...new Set(sessions().map((s) => s.roleKey))]
   console.log(names.length ? names.join("\n") : "（暂无）")
@@ -958,7 +980,7 @@ if (!cmd && stdin.isTTY) {
 } else if (cmd === "restart") {
   process.exit(cmdRestart(arg[0] || "all") ? 0 : 1)
 } else if (cmd === "start" || cmd === "stop") {
-  // 起/停全部常驻：看板 + tmux 里的 qq / home。交给对应平台的脚本，它自己补 PATH 和 node
+  // 起/停全部常驻：看板 + tmux 里的 qq / home / inner。交给对应平台的脚本，它自己补 PATH 和 node
   const isWsl = (() => { try { return /microsoft/i.test(readFileSync("/proc/version", "utf8")) } catch { return false } })()
   const plat = process.platform === "darwin" ? "macos"
     : process.platform === "linux" ? (isWsl ? "wsl" : "linux")
@@ -994,9 +1016,9 @@ if (!cmd && stdin.isTTY) {
 
   lwctl backup [--private]           打快照到 worlds/backup（git 增量）
   lwctl backups                      看最近快照
-  lwctl tail [qq|home|debug] [行数]  看日志
-  lwctl restart [qq|home|gateway|all]  重启常驻窗口
-  lwctl start                        起全部常驻（看板 + tmux 里的 qq / home，按平台挑脚本）
+  lwctl tail [qq|home|inner|debug] [行数]  看日志
+  lwctl restart [qq|home|inner|gateway|all]  重启常驻窗口
+  lwctl start                        起全部常驻（看板 + tmux 里的 qq / home / inner，按平台挑脚本）
   lwctl stop                         停全部常驻
   lwctl check-update [--json] [--quiet] [--branch <分支>]
                                       只检查有没有新版本，不改任何文件

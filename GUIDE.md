@@ -43,7 +43,7 @@
 | 翻更早的事 | 「还记得上个月那件事吗」→ `memory_search` / `memory_day` / `memory_timeline` |
 | 安排今天 / 提醒 | 「你打算做什么」「X 点提醒我」→ `plan_next`；想每隔几分钟回来看 → `heartbeat`；要「一直陪着」→ `heartbeat({ continuous: true })`（很费 token，需明确确认） |
 | 看它在忙什么 | `check_alarm` |
-| 写日记 / 情绪 | 每天回顾写 `diary/`；情绪由 PAD 状态与 `mood` 工具（status / release）维护，QQ 私聊按结构化 `<inner>/<reply>` 输出，CLI/home 只在回复末尾附 `<pad>` 上报，`identity/心情.md` 自动展示 |
+| 写日记 / 情绪 | 每天回顾写 `diary/`；情绪由 PAD 状态与 `mood` 工具（status / release）维护，主回复纯文本；情绪偏移与 attune 提醒由 `inner` 旁路按时间线判定（每轮取同窗口最近 3 条 → 单轮新会话 → 行式 p/a/d + attune），`identity/心情.md` 自动展示 |
 | 技能 | `skills/own`（自制）/ `skills/downloaded`（下载）；`skill_list` / `skill_read` / `skill_run` / `skill_toggle` |
 | MCP | `~/.pi/agent/mcp.json` 配的 MCP 在 qq/群、home、子代理和 cli 终端可用（默认 codemode/tool-search 懒加载；`direct` 会多等约 10 秒）；api 网关不加载 |
 | 看板 | 会话 / 模型 / 日程 / 用量 / 记忆星图 / 日记 / 日志 / 快照 |
@@ -183,11 +183,11 @@ python3 -m venv ~/.local/share/life-world/venv
 
 ```bash
 lwctl status                 # 各会话当前模型
-lwctl tail qq|home|debug     # 看日志
+lwctl tail qq|home|inner|debug     # 看日志
 lwctl backup [--private]     # 世界快照
 lwctl usage [天数]            # token / 费用 / 切换次数
-lwctl restart [qq|home|gateway|all]  # 重启常驻窗口
-lwctl start                  # 起全部常驻（看板 + tmux 里的 qq / home，按平台挑脚本）
+lwctl restart [qq|home|inner|gateway|all]  # 重启常驻窗口
+lwctl start                  # 起全部常驻（看板 + tmux 里的 qq / home / inner，按平台挑脚本）
 lwctl stop                   # 停全部常驻
 lwctl branches                # 列可切换的 pi 分支（过滤非 pi/旧分支）
 lwctl check-update --branch <分支>  # 检查目标分支（含是否需要切换分支）

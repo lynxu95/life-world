@@ -114,6 +114,7 @@ ensure_world() {
   cp "$SRC"/../scripts/browser-* "$ROOT/bin/" 2>/dev/null || true
   cp "$SRC"/bin/qq-bridge.mjs "$ROOT/bin/pi-qq-bridge.mjs" 2>/dev/null || true
   cp "$SRC"/bin/home-rpc.mjs "$ROOT/bin/pi-home-rpc.mjs" 2>/dev/null || true
+  cp "$SRC"/bin/inner.mjs "$ROOT/bin/pi-inner.mjs" 2>/dev/null || true
   cp "$SRC"/bin/lwctl.mjs "$ROOT/bin/lwctl" 2>/dev/null || true
   cp "$SRC"/bin/world-backup.mjs "$ROOT/bin/world-backup.mjs" 2>/dev/null || true
   cp "$SRC"/bin/usage-stats.mjs "$ROOT/bin/usage-stats.mjs" 2>/dev/null || true
@@ -138,16 +139,24 @@ ensure_world() {
     exit 1
   fi
   cp "$SRC"/bin/control-queue.mjs "$ROOT/bin/control-queue.mjs" 2>/dev/null || true
-  if [ ! -f "$SRC/bin/reply-format.mjs" ]; then
-    echo "✗ 缺少 reply-format.mjs 源文件 —— QQ 桥接/结构化回复解析起不来，安装中止" >&2
+  if [ ! -f "$SRC/bin/inner.mjs" ] || [ ! -f "$SRC/bin/inner-core.mjs" ]; then
+    echo "✗ 缺少 inner.mjs / inner-core.mjs 源文件 —— inner 旁路起不来，安装中止" >&2
     exit 1
   fi
-  cp "$SRC"/bin/reply-format.mjs "$ROOT/bin/reply-format.mjs"
+  cp "$SRC"/bin/inner.mjs "$ROOT/bin/pi-inner.mjs"
+  cp "$SRC"/bin/inner-core.mjs "$ROOT/bin/inner-core.mjs"
   if [ ! -f "$SRC/bin/pad-state.mjs" ]; then
     echo "✗ 缺少 pad-state.mjs 源文件 —— 情绪状态算不出来，安装中止" >&2
     exit 1
   fi
   cp "$SRC"/bin/pad-state.mjs "$ROOT/bin/pad-state.mjs"
+  # 旧版结构化解析模块已废弃：升级安装时清掉残留
+  rm -f "$ROOT/bin/reply-format.mjs" 2>/dev/null || true
+  if [ ! -f "$SRC/bin/pad-store.mjs" ]; then
+    echo "✗ 缺少 pad-store.mjs 源文件 —— 情绪状态存不起来，安装中止" >&2
+    exit 1
+  fi
+  cp "$SRC"/bin/pad-store.mjs "$ROOT/bin/pad-store.mjs"
   cp "$SRC"/bin/lwboard.mjs "$ROOT/bin/lwboard.mjs" 2>/dev/null || true
   cp "$SRC"/bin/board.html "$ROOT/bin/board.html" 2>/dev/null || true
   cp "$SRC"/bin/nebula.jpg "$ROOT/bin/nebula.jpg" 2>/dev/null || true
@@ -164,7 +173,7 @@ ensure_world() {
   mkdir -p "$ROOT/ext"
   ln -sfn "$SRC/ext/life-world.ts" "$ROOT/ext/life-world.ts"
   chmod +x "$ROOT/bin"/*.sh "$ROOT/bin"/*.mjs 2>/dev/null || true
-  echo "  ✓ 配套脚本 → $ROOT/bin/（pi-qq-bridge.mjs / pi-home-rpc.mjs）"
+  echo "  ✓ 配套脚本 → $ROOT/bin/（pi-qq-bridge.mjs / pi-home-rpc.mjs / pi-inner.mjs）"
 }
 
 build_prompt() {

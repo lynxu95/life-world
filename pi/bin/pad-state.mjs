@@ -478,7 +478,7 @@ export function renderPadDoc(state, now = Date.now()) {
     : emotionLabelText(e)
   const signed = (n) => `${n >= 0 ? "+" : ""}${Number(n).toFixed(2)}`
   return [
-    "<!-- 由情绪系统自动生成，只用于展示，请勿手动编辑；情绪通过 mood 工具与结构化输出维护。 -->",
+    "<!-- 由情绪系统自动生成，只用于展示，请勿手动编辑；情绪通过 mood 工具与 inner 旁路维护。 -->",
     "# 心情",
     "",
     "## 当前情绪",

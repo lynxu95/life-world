@@ -22,6 +22,8 @@ const tmuxLog = join(root, "tmux.log")
 const fakeTmux = join(fakeBin, "tmux")
 writeFileSync(fakeTmux, `#!/bin/sh\necho "$@" >> "${tmuxLog}"\ncase "$1" in has-session) exit 1;; *) exit 0;; esac\n`)
 chmodSync(fakeTmux, 0o755)
+// lwctl restart 会先检查 bin 里的常驻脚本是否存在
+for (const f of ["pi-qq-bridge.mjs", "pi-home-rpc.mjs", "pi-inner.mjs", "lw-gateway.mjs"]) writeFileSync(join(fakeBin, f), "// fake\n")
 writeFileSync(join(root, "life-world.json"), JSON.stringify({
   models: { local: "basalt/qwen4-35b-a3b", cloud: "qwen-token-plan-cn/qwen3.8-flash", autoFailoverRoles: ["qq", "home"] },
 }))

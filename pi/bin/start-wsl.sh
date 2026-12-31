@@ -1,7 +1,7 @@
 #!/bin/bash
 # life-world 启动脚本（WSL）
 #
-#   bash ~/.local/share/life-world/bin/start-wsl.sh          # 起：看板 + tmux 里的 QQ 桥接与家会话
+#   bash ~/.local/share/life-world/bin/start-wsl.sh          # 起：看板 + tmux 里的 QQ 桥接、家会话与 inner 旁路
 #   bash ~/.local/share/life-world/bin/start-wsl.sh --stop   # 停
 #
 # 不注册任何开机项：开机后自己跑一下这条就行。
@@ -63,7 +63,7 @@ if [ "${1:-}" = "--stop" ]; then
 fi
 
 if ! command -v tmux >/dev/null 2>&1; then
-  echo "· 没装 tmux：只起看板，QQ 桥接和家会话起不来（sudo apt install tmux）"
+  echo "· 没装 tmux：只起看板，QQ 桥接、家会话和 inner 旁路起不来（sudo apt install tmux）"
 fi
 
 echo "[$(date '+%F %T')] life-world 启动（WSL）：$ROOT"

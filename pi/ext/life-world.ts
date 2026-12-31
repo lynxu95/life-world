@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 import { createRequire } from "node:module"
-import { parsePadOnlyReply, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
-import { applyPadDelta, decayPadState, emotionLabelText, emptyPadState, normalizePadState, notePadReleaseRound, padEmotion, padTriggerIntensity, padWarning, pendingReleaseLabel, renderPadDoc, startPadRelease, PAD_CATHARSIS_TEXT, PAD_CRITICAL_TEXT, PAD_RELEASE_ROUNDS, PAD_RELEASE_TIMEOUT_MS } from "../bin/pad-state.mjs"
+import { decayPadState, emotionLabelText, normalizePadState, notePadReleaseRound, padEmotion, padTriggerIntensity, padWarning, pendingReleaseLabel, renderPadDoc, startPadRelease, PAD_CATHARSIS_TEXT, PAD_CRITICAL_TEXT, PAD_RELEASE_ROUNDS, PAD_RELEASE_TIMEOUT_MS } from "../bin/pad-state.mjs"
+import { atomicWrite, withWorldLock, readEmotionStateStrict, persistEmotionState, EMOTION_STATE_FILE, MOOD_FILE } from "../bin/pad-store.mjs"
 
 /**
  * life-world · pi 版
@@ -46,12 +46,7 @@ const OPS_RULE = "动手前先看一眼 skill/help，有没有现成工具；自
 const PROFILE_REL = "worlds/default/identity/用户画像.md"
 const PRIVATE_PROFILE_REL = "worlds/default/机密抽屉/用户画像-私密.md"
 const PROFILE_FILE = join(IDENTITY_DIR, "用户画像.md")
-/** 情绪：PAD 状态在 identity/情绪.json；心情.md 只是自动生成的展示文档 */
-const MOOD_FILE = join(IDENTITY_DIR, "心情.md")
-const EMOTION_STATE_FILE = join(IDENTITY_DIR, "情绪.json")
-const EMOTION_HISTORY_FILE = join(IDENTITY_DIR, "情绪-历史.jsonl")
-const STRUCTURED_MARK = "<!-- life-world:structured-chat -->"
-const PAD_ONLY_MARK = "<!-- life-world:pad-report -->"
+/** 情绪：PAD 状态在 identity/情绪.json；心情.md 只是自动生成的展示文档（读写走 pad-store.mjs） */
 /** 系统提示词：看板「记忆 → 系统提示词」编辑；随 system prompt 注入，标签「系统提示词」 */
 const SYSTEM_PROMPT_FILE = join(IDENTITY_DIR, "系统提示词.md")
 const SYSTEM_PROMPT_MARK = "## 系统提示词"
@@ -314,13 +309,6 @@ function log(text: string): void {
     mkdirSync(ROOT, { recursive: true })
     appendFileSync(LOG_FILE, `${new Date().toISOString()} ${text}\n`, { mode: 0o600 })
   } catch { /* ignore */ }
-}
-
-function atomicWrite(path: string, text: string, mode = 0o600): void {
-  mkdirSync(dirname(path), { recursive: true })
-  const tmp = `${path}.${process.pid}.tmp`
-  writeFileSync(tmp, text, { mode })
-  renameSync(tmp, path)
 }
 
 function pad(n: number): string { return String(n).padStart(2, "0") }
@@ -689,39 +677,6 @@ function procAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e: any) { return e?.code === "EPERM" }
 }
 
-/** world.json 跨进程读改写的轻量锁（home/qq/cli 会同时改闹钟） */
-function withWorldLock<T>(fn: () => T): T | undefined {
-  const lock = join(ROOT, ".world.lock")
-  const pause = () => {
-    try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5) }
-    catch { const end = Date.now() + 5; while (Date.now() < end) { /* spin */ } }
-  }
-  for (let i = 0; i < 60; i++) {
-    let fd: number
-    try { fd = openSync(lock, "wx", 0o600) }
-    catch {
-      try {
-        // 只有「超过 10 秒且持有者确实不在」才抢锁；活着的进程卡顿再久也不能抢
-        if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs > 10_000) {
-          const holder = lockHolderPid(lock)
-          if (!procAlive(holder)) { unlinkSync(lock); continue }
-        }
-      } catch { /* ignore */ }
-      pause()
-      continue
-    }
-    try {
-      try { writeFileSync(fd, String(process.pid)); closeSync(fd) } catch (e) { try { closeSync(fd) } catch { /* ignore */ } throw e }
-      return fn()
-    } finally {
-      // 只在锁还是自己的时候删，避免删掉别人抢到的锁
-      try { if (lockHolderPid(lock) === process.pid) unlinkSync(lock) } catch { /* ignore */ }
-    }
-  }
-  log("world lock timeout")
-  return undefined
-}
-
 // ———————— 控制队列（lwctl / lwboard → 各会话） ————————
 interface ControlCmd { id: string; at: number; target?: string; action?: string; model?: string; level?: string; reason?: string; op?: string; alarmId?: string; scope?: "long" | "short"; text?: string; wakeHint?: string; wakeNextAt?: string }
 function controlCommandsFile(day = dayOf()): string { return join(CONTROL_DIR, `commands-${day}.jsonl`) }
@@ -797,62 +752,13 @@ function bridgeStatus(): string {
   return Number.isFinite(ms) && Date.now() - ms < 90_000 ? "在线" : "桥接未运行"
 }
 
-function structuredChatEnabled(): boolean {
-  return CHANNEL === "qq" && ROLE !== "group" && !JUDGE
-}
-/** CLI / home 只上报 PAD 情绪，不用 <inner>/<reply> 那套聊天结构 */
-function padOnlyEnabled(): boolean {
-  return !JUDGE && CHANNEL !== "group" && ROLE !== "group" && (ROLE === "cli" || ROLE === "home")
-}
-function assistantVisibleText(text: string): string {
-  if (structuredChatEnabled()) return visibleReply(text)
-  if (padOnlyEnabled()) return parsePadOnlyReply(text).reply
-  return text
+/** 非群聊窗口才带情绪状态/释放轮次（QQ 私聊、CLI、home、api；群聊不参与情绪系统） */
+function emotionTurnsEnabled(): boolean {
+  return CHANNEL !== "group" && ROLE !== "group"
 }
 function readEmotionState(now = Date.now()): any {
   const raw = readJson<any>(EMOTION_STATE_FILE, null)
   return decayPadState(normalizePadState(raw, now), now)
-}
-function readEmotionStateStrict(now = Date.now()): { ok: boolean; state?: any; msg?: string } {
-  // 返回未衰减的原始状态（保留真实 updatedAt）；写入/展示前由 applyPadDelta / startPadRelease / notePadReleaseRound / renderPadDoc 各自衰减
-  if (!existsSync(EMOTION_STATE_FILE)) return { ok: true, state: emptyPadState(now) }
-  try {
-    const raw = JSON.parse(readFileSync(EMOTION_STATE_FILE, "utf8"))
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, msg: "情绪状态文件结构不对，没改（identity/情绪.json）。" }
-    return { ok: true, state: normalizePadState(raw, now) }
-  } catch { return { ok: false, msg: "情绪状态文件解析失败，没改（identity/情绪.json）。" } }
-}
-function appendEmotionHistory(state: any, kind = ""): void {
-  try {
-    mkdirSync(IDENTITY_DIR, { recursive: true, mode: 0o700 })
-    const entry: any = { t: state.updatedAt, fast: state.fast, slow: state.slow, ...(kind ? { kind } : {}) }
-    if (state.pendingRelease) {
-      const lastAt = Date.parse(state.pendingRelease.lastAt || state.pendingRelease.calledAt)
-      if (Number.isFinite(lastAt)) entry.holdUntil = new Date(lastAt + PAD_RELEASE_TIMEOUT_MS).toISOString()
-      if (!entry.kind) entry.kind = "release-hold"
-    }
-    appendFileSync(EMOTION_HISTORY_FILE, JSON.stringify(entry) + "\n", { mode: 0o600 })
-    // 定期裁剪：文件超过 256KB 时只保留最近 14 天 / 最后 2000 条
-    if (statSync(EMOTION_HISTORY_FILE).size > 256 * 1024) {
-      const cutoff = Date.now() - 14 * 86_400_000
-      const keep: string[] = []
-      for (const line of readFileSync(EMOTION_HISTORY_FILE, "utf8").split("\n")) {
-        if (!line.trim()) continue
-        try {
-          const e = JSON.parse(line)
-          const t = Date.parse(String(e?.t || ""))
-          if (Number.isFinite(t) && t >= cutoff) keep.push(line)
-        } catch { /* ignore */ }
-      }
-      atomicWrite(EMOTION_HISTORY_FILE, keep.slice(-2000).join("\n") + (keep.length ? "\n" : ""))
-    }
-  } catch (e) { log(`emotion history append failed · ${String(e)}`) }
-}
-function persistEmotionState(state: any, kind = ""): void {
-  mkdirSync(IDENTITY_DIR, { recursive: true, mode: 0o700 })
-  atomicWrite(EMOTION_STATE_FILE, JSON.stringify(state, null, 2))
-  atomicWrite(MOOD_FILE, renderPadDoc(state))
-  appendEmotionHistory(state, kind)
 }
 function moodLine(): string {
   const st = readEmotionState()
@@ -884,6 +790,10 @@ function syncEmotionDoc(): void {
   } catch { /* ignore */ }
 }
 let turnAfterglow = false
+/** 当前这一轮是不是真实用户发的消息（唤醒/余波/内部注记都不算；inner 旁路只认真实用户轮） */
+let turnRealUser = false
+/** 当前这一轮回复时释放冻结是否开着（inner 旁路据此忽略这一轮的 PAD 偏移） */
+let turnReleaseHold = false
 function releaseScope(): string { return `${CHANNEL}:${ROLE}` }
 function settlePendingRelease(now = Date.now()): boolean {
   try {
@@ -904,71 +814,26 @@ function settlePendingRelease(now = Date.now()): boolean {
     return done === true || changed
   } catch (e) { log(`release settle failed · ${String(e)}`); return false }
 }
-function handlePadTurn(delta: any, afterglow = false): void {
+/** 最终回复落定：推进释放状态机轮次（情绪偏移由 inner 旁路异步写入，这里不再解析标签） */
+function handlePadTurn(afterglow = false): void {
   try {
     const done = withWorldLock(() => {
       const loaded = readEmotionStateStrict()
       if (!loaded.ok || !loaded.state) return false
       const now = Date.now()
       const raw = loaded.state
-      if (raw.pendingRelease) {
-        // 冻结期间：忽略新偏移；余波回复不算轮次；正常最终回复推进轮次
-        if (afterglow) return true
-        const res = notePadReleaseRound(raw, now, releaseScope())
-        if (res.failed) { persistEmotionState(res.state, "release-failed"); log(`release failed · timeout · ${res.tier || ""}`); return true }
-        if (res.completed) { persistEmotionState(res.state, "release"); log(`release completed · ${res.tier} · ${res.rounds} rounds`); return true }
-        if (res.pending && !res.skipped) { persistEmotionState(res.state, "release-hold"); log(`release progress · ${res.tier} · ${res.rounds}/${PAD_RELEASE_ROUNDS}`) }
-        return true
-      }
-      if (delta) persistEmotionState(applyPadDelta(raw, delta, now))
+      if (raw.pendingRelease) turnReleaseHold = true
+      if (!raw.pendingRelease) return true
+      // 冻结期间：余波回复不算轮次；正常最终回复推进轮次
+      if (afterglow) return true
+      const res = notePadReleaseRound(raw, now, releaseScope())
+      if (res.failed) { persistEmotionState(res.state, "release-failed"); log(`release failed · timeout · ${res.tier || ""}`); return true }
+      if (res.completed) { persistEmotionState(res.state, "release"); log(`release completed · ${res.tier} · ${res.rounds} rounds`); return true }
+      if (res.pending && !res.skipped) { persistEmotionState(res.state, "release-hold"); log(`release progress · ${res.tier} · ${res.rounds}/${PAD_RELEASE_ROUNDS}`) }
       return true
     })
     if (done !== true) log("pad update skipped · world lock timeout or state unreadable")
   } catch (e) { log(`pad update failed · ${String(e)}`) }
-}
-function padReportRules(): string[] {
-  return [
-    "- 每条最终回复都必须带完整的 <pad ...>...</pad>（拒绝、道歉、没听懂、被说重话、简短回复、情绪没有变化时也要；没变化写 0.00）；必须用尖括号 <pad>，不要写成 [pad] 或中文括号。",
-    "- p/a/d 是这一轮互动让你产生的 PAD 偏移量（不是对当前状态的描述），范围 -1~1；三轴各自独立判断，先判方向再定大小：0 没变、±0.05 小幅、±0.15 中幅、±0.25 强（上限；后台单轮每轴最多记 ±0.25，多数回合不超过 0.1）。",
-    "- 方向：P 愉悦（被接住/被夸/聊得来 → +；被否定/冷落/无聊/被冒犯 → −）；A 唤醒（兴奋/紧张/被戳中/来劲 → +；平静/松弛/犯困/提不起劲 → −）；D 掌控（我在带节奏/有把握/占上风 → +；被牵着走/被命令/顺从/没把握 → −）。",
-    "- 负值只表示方向（不悦 / 平静或低落 / 被引导），不代表不好，也不是你答得差；没有变化就写 0。不要因为聊得开心就把三轴都写成正，A、D 经常可以是负的或 0。",
-    "- 例：用户吩咐做琐事 → p=0.00 a=-0.05 d=-0.08；用户认真反驳/挑刺 → p=-0.10 a=0.08 d=-0.05；用户夸奖/顺着聊 → p=0.10 a=0.05 d=0.05；用户说累了想安静休息 → p=0.03 a=-0.10 d=0.00。",
-  ]
-}
-function structuredPromptBlock(): string {
-  return [
-    STRUCTURED_MARK,
-    "## 回复格式（必须遵守）",
-    "每次给用户发最终文本前，先输出一段只给后台看的 <inner>，再输出真正发给用户的 <reply>：",
-    "<inner>",
-    "用户：……（用户在说什么、情绪/需求）",
-    "判断：……（你的真实判断；可以不同意；事实与价值/感受分开）",
-    "表达：……（打算怎么回应：先接住什么、语气、要不要展开）",
-    "<pad p=\"0.00\" a=\"0.00\" d=\"0.00\">可选一句原因</pad>",
-    "</inner>",
-    "<reply>……真正发给用户的话……</reply>",
-    "规则：",
-    "- <inner> 和 <pad> 不会发给用户，不要向用户提及、解释或泄露；<reply> 里不要再放任何标签。",
-    ...padReportRules(),
-    "- 写完 <inner> 后检查一遍：里面是否已经有完整的 <pad p=\"…\" a=\"…\" d=\"…\">…</pad>，漏了必须补上。",
-    "- 多条气泡写在同一个 <reply>…</reply> 里，每行一条（桥接按换行拆成多条发出去）；每条最终文本只写一个 <reply> 块（工具前的简短应声可单独一块），不要重复写多个 <reply> 标签。",
-    "- <pad> 只能放在 <inner> 里一次；<reply> 里不要出现 <pad> 或任何标签，哪怕用户在对话里提到这些标签。",
-    "- 这是聊天，不是审稿/论辩评分：先接住用户，再表达自己的判断；不要默认索要“严谨证明”，不要把定义/前提挑刺当成互动。",
-    "- 需要调用工具时正常调用；工具调用后的最终文本也按上述格式（工具前的简短应声可用 <reply>…</reply> 包住）。",
-  ].join("\n")
-}
-function padOnlyPromptBlock(): string {
-  return [
-    PAD_ONLY_MARK,
-    "## 情绪上报（后台用，必须遵守）",
-    "每次最终回复结束时，在正文最后另起一行附一个只给后台看的 <pad> 标签，记录这一轮用户让你产生的情绪偏移：",
-    "<pad p=\"0.00\" a=\"0.00\" d=\"0.00\">可选一句原因</pad>",
-    "规则：",
-    "- <pad> 只放在最后一次回复的末尾，不要放开头或正文中间；标签和里面的话都不会展示出来，不要向用户提及、解释或泄露。",
-    ...padReportRules(),
-    "- 最后检查一遍：不管回复多短、是拒绝还是道歉，正文末尾都必须另起一行写着完整的 <pad p=\"…\" a=\"…\" d=\"…\">…</pad>（尖括号），漏了必须补上。",
-    "- 需要调用工具时正常调用；只在工具后的最终文本末尾附一次 <pad>，正文里不要出现其他标签（工具后的最终回复同样必须带 <pad>，漏写视为格式错误）。",
-  ].join("\n")
 }
 function moodTool(params: any): string {
   const action = String(params?.action || "status").trim().toLowerCase()
@@ -1255,8 +1120,6 @@ function archive(message: any): boolean {
     if (role !== "user" && role !== "assistant") return false
     let text = messageText(message).trim()
     if (!text) return false
-    if (role === "assistant") text = assistantVisibleText(text).trim()
-    if (!text) return false
     if (role === "user") {
       if (isAfterglow(text)) return false
       if (text.includes(WAKE_MARK)) return false
@@ -1289,26 +1152,6 @@ function messageText(message: any): string {
     return content.filter((p: any) => p?.type === "text" && typeof p.text === "string").map((p: any) => p.text).join("\n")
   }
   return ""
-}
-
-/** 从 message 最后一个文本块剥离尾部 <pad>，保留其他块（thinking/toolCall/前文文本）及原有顺序 */
-function stripMessageTailPad(message: any): { pad: any; message: any } {
-  const content = message?.content
-  if (typeof content === "string") {
-    const p = parsePadOnlyReply(content)
-    return p.pad ? { pad: p.pad, message: { ...message, content: p.reply } } : { pad: null, message }
-  }
-  if (!Array.isArray(content)) return { pad: null, message }
-  let lastIdx = -1
-  for (let i = content.length - 1; i >= 0; i--) {
-    if (content[i]?.type === "text" && typeof content[i].text === "string") { lastIdx = i; break }
-  }
-  if (lastIdx < 0) return { pad: null, message }
-  const p = parsePadOnlyReply(content[lastIdx].text)
-  if (!p.pad) return { pad: null, message }
-  const next = content.slice()
-  next[lastIdx] = { ...content[lastIdx], text: p.reply }
-  return { pad: p.pad, message: { ...message, content: next } }
 }
 
 function allRecords(): Record_[] {
@@ -4511,6 +4354,8 @@ function activeSessionSummaries(): Array<{ roleKey: string; model: string; updat
       if (!f.endsWith(".json")) continue
       const s = readJson<any>(join(STATUS_DIR, f), null)
       if (!s || !s.roleKey || !s.model) continue
+      // inner 旁路自动跟随触发窗口的模型，不参与模型切换/模式统计（它也不消费控制队列）
+      if (String(s.roleKey) === "inner") continue
       try { process.kill(Number(s.pid), 0) } catch { continue }
       if (Date.now() - Date.parse(s.updated || 0) >= 90_000) continue
       out.push({ roleKey: String(s.roleKey), model: String(s.model), updated: String(s.updated || ""), pid: Number(s.pid) })
@@ -5677,6 +5522,8 @@ export default function (pi: ExtensionAPI) {
     markIdleBeforeTurn()
     setAgentBusy(true)
     turnAfterglow = false
+    turnRealUser = false
+    turnReleaseHold = false
     settlePendingRelease()
     // 脚本级兜底：当前模型探活失败就自动切另一个（不依赖模型自己判断）
     await ensureModelAlive(ctx)
@@ -5761,9 +5608,7 @@ export default function (pi: ExtensionAPI) {
           : `私密资料在 ${DRAWER_DIR}，需要时自己 read。`
       prompt = `${prompt}\n\n${PRIVATE_HINT_MARK}\n${hint}`
     }
-    // 结构化/PAD 上报是回复格式约定，与私密内容无关：云端/在线同样注入
-    if (structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK)) prompt = `${prompt}\n\n${structuredPromptBlock()}`
-    else if (padOnlyEnabled() && !prompt.includes(PAD_ONLY_MARK)) prompt = `${prompt}\n\n${padOnlyPromptBlock()}`
+    // 回复格式不再夹带任何结构化标签（情绪偏移由 inner 旁路根据时间线判定）
     if (prompt !== original) patch.systemPrompt = prompt
     // 记忆块每个会话注入一次：所有非群聊会话都注入（在线/本地一致，与机密抽屉无关）
     const hydrateKey = sessionKey(ctx)
@@ -5779,7 +5624,7 @@ export default function (pi: ExtensionAPI) {
     pendingHydrationKey = wantMemory ? hydrateKey : null
     const memory = wantMemory ? memoryBlock() : ""
     const timeline = timelineInjection()
-    // 情绪状态/释放提示、记忆块与结构化上报同口径：非群聊都注入（在线/本地一致）；网关 api 会话没有 mood 工具，不带情绪提示
+    // 情绪状态/释放提示、记忆块、时间线：非群聊都注入（在线/本地一致）；网关 api 会话没有 mood 工具，不带情绪提示
     const content = [stateText(CHANNEL !== "group" && ROLE !== "api"), timeline, memory].filter(Boolean).join("\n\n")
     if (content) {
       patch.message = {
@@ -5864,7 +5709,9 @@ export default function (pi: ExtensionAPI) {
   // 终端可以同时开好几个，cli 用 pid 区分；群聊不参与（公共场合不当交接班窗口）
   const timelineKey = ROLE === "cli" ? `cli-${process.pid}` : roleKey
   let timelinePrunedAt = 0
-  interface TimelineEvent { t: string; roleKey: string; who: string; text: string }
+  // full = 正文全文（给 inner 旁路判定用，超过 4000 字才截断防爆）；text = 展示/注入用的 100 字摘要。
+  // real = 真实用户轮的 AI 最终回复（inner 旁路只认这种事件）；hold = 这一轮处于释放冻结期（inner 跳过 PAD 偏移）；model = 写下这条时所在窗口的模型。
+  interface TimelineEvent { t: string; roleKey: string; who: string; text: string; full?: string; model?: string; real?: boolean; hold?: boolean; kind?: string }
   const timelineTextOf = (message: any): string => {
     const c = message?.content
     if (typeof c === "string") return c
@@ -5914,14 +5761,21 @@ export default function (pi: ExtensionAPI) {
     if (String(event?.customType || message?.customType || "").startsWith("life-world-")) return
     if (role === "assistant" && (message?.stopReason === "toolUse" || message?.stopReason === "error")) return
     let raw = timelineTextOf(message)
-    if (role === "assistant") raw = assistantVisibleText(raw)
     if (role === "user") raw = cleanUserText(stripProfileHint(raw))
     if (raw.startsWith(WAKE_MARK) || /^【余波】/.test(raw)) return
     let text = raw.replace(/\s+/g, " ").trim()
     if (!text || /^\[SILENT\]$/i.test(text)) return
+    const stopReason = String(message?.stopReason || "")
+    const realTurn = role === "assistant" && turnRealUser && !turnAfterglow && (stopReason === "stop" || stopReason === "length")
+    let model = ""
+    try { model = modelIdOf(lastCtx) } catch { /* stale ctx */ }
     const ev: TimelineEvent = {
       t: new Date().toISOString(), roleKey: timelineKey, who: role === "user" ? "用户" : "我",
       text: Array.from(text).slice(0, 100).join(""),
+      full: Array.from(raw.trim()).slice(0, 4000).join(""),
+      ...(model ? { model } : {}),
+      ...(realTurn ? { real: true } : {}),
+      ...(realTurn && turnReleaseHold ? { hold: true } : {}),
     }
     const write = () => {
       mkdirSync(ROOT, { recursive: true })
@@ -5935,7 +5789,7 @@ export default function (pi: ExtensionAPI) {
     } catch { /* ignore */ }
   }
   let pendingTimelineCursor: { t: string; n: number } | null = null
-  const timelineLabel = (k: string): string => (k.startsWith("cli-") ? "终端" : k)
+  const timelineLabel = (k: string): string => (k.startsWith("cli-") ? "终端" : k === "inner" ? "旁路" : k)
   const hhmm = (iso: string): string => {
     const d = new Date(iso)
     if (!Number.isFinite(d.getTime())) return ""
@@ -5958,15 +5812,19 @@ export default function (pi: ExtensionAPI) {
         while (skipped < (cursor.n || 0) && rest.length && rest[0].t === cursor.t) { rest.shift(); skipped++ }
       }
       if (!rest.length) return ""
-      const recent = rest.slice(-10)
-      const older = rest.slice(0, Math.max(0, rest.length - recent.length))
+      // inner 旁路的提醒优先展示（不占最近 10 条额度、不被别的窗口事件挤掉）
+      const innerHints = rest.filter((e) => e.roleKey === "inner").slice(-5)
+      const others = rest.filter((e) => e.roleKey !== "inner")
+      const recent = others.slice(-10)
+      const older = others.slice(0, Math.max(0, others.length - recent.length))
       const byRole = new Map<string, number>()
       for (const e of older) byRole.set(e.roleKey, (byRole.get(e.roleKey) || 0) + 1)
-      const lines = recent.map((e) => `- ${hhmm(e.t)} ${timelineLabel(e.roleKey)} · ${e.who}：${e.text}`)
+      const shown = [...innerHints, ...recent].sort((a, b) => a.t.localeCompare(b.t))
+      const lines = shown.map((e) => `- ${hhmm(e.t)} ${timelineLabel(e.roleKey)} · ${e.who}：${e.text}`)
       const olderLine = older.length
         ? `更早还有 ${older.length} 条（${[...byRole].map(([k, n]) => `${timelineLabel(k)} ${n}`).join("、")}），最早 ${hhmm(older[0].t)}`
         : ""
-      const last = recent[recent.length - 1]
+      const last = rest[rest.length - 1]
       const n = rest.filter((e) => e.t === last.t).length
       // 只记下来，等这一轮真的成功收尾再落盘（agent_settled 里提交）
       pendingTimelineCursor = { t: last.t, n }
@@ -5976,30 +5834,26 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("message_end", async (event: any, ctx: any) => {
     const message = event?.message ?? event
-    if (message?.role === "user") turnAfterglow = isAfterglow(messageText(message))
-    let replacement: any = null
-    if (message?.role === "assistant") {
-      const stop = String(message?.stopReason || "")
-      const final = stop !== "toolUse" && stop !== "error" && stop !== "aborted"
-      if (structuredChatEnabled()) {
-        if (final) {
-          const pad = parseStructuredReply(messageText(message)).pad
-          handlePadTurn(pad, turnAfterglow)
-        }
-      } else if (padOnlyEnabled()) {
-        // 任何助手轮（含 toolUse 中间轮）都剥掉尾部 <pad>，避免标签进 TUI/会话/上下文；
-        // 只有正常收尾的最终轮才计入 PAD 状态/释放轮次（云端/在线同样计入）
-        const stripped = stripMessageTailPad(message)
-        if (final) handlePadTurn(stripped.pad, turnAfterglow)
-        if (stripped.pad && stop !== "error" && stop !== "aborted") replacement = stripped.message
-      }
-      if (final) turnAfterglow = false
+    if (message?.role === "user") {
+      const utext = messageText(message)
+      turnAfterglow = isAfterglow(utext)
+      const ctype = String(event?.customType || message?.customType || "")
+      // 真实用户轮：不是余波、不是唤醒、不是内部注记；inner 旁路只认这种轮次的 AI 最终回复
+      turnRealUser = !turnAfterglow && !utext.includes(WAKE_MARK) && !ctype.startsWith("life-world-")
+    }
+    const isAssistant = message?.role === "assistant"
+    const stop = String(message?.stopReason || "")
+    const final = isAssistant && stop !== "toolUse" && stop !== "error" && stop !== "aborted"
+    if (isAssistant && final && emotionTurnsEnabled()) {
+      // 最终回复落定：推进释放状态机轮次（情绪偏移由 inner 旁路异步写入；主回复不再夹带标签）
+      handlePadTurn(turnAfterglow)
     }
     if (archive(message)) appendTimeline(message, event)
+    // 时间线写完再复位本轮标记（appendTimeline 靠它们判断 real / 余波）
+    if (isAssistant && final) { turnAfterglow = false; turnRealUser = false; turnReleaseHold = false }
     // 工具结果回来：这一刻工具已经跑完，卡片别再挂着它的名字
     if (message?.role === "toolResult") { finishAgentTool(); return }
     if (message?.role !== "assistant") return
-    const stop = String(message?.stopReason || "")
     // 工具轮只是中间态；正常收尾/出错才算这一轮结束
     if (stop !== "toolUse") setAgentBusy(false)
     else touchAgentBusy()
@@ -6026,7 +5880,6 @@ export default function (pi: ExtensionAPI) {
       lastTurnBad = false
       lastTurnOverflow = false
     }
-    if (replacement) return { message: replacement }
   })
 
   // 不让 pi 自动压缩 QQ/home 的会话：到阈值就落一个换会话请求，下一轮用新会话。

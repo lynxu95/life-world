@@ -40,7 +40,7 @@
 | Node | **22.19+**（桥接用全局 WebSocket；记忆索引用 `node:sqlite`，要 ≥ 22.13） |
 | OneBot | 任意 OneBot v11 正向 WS 服务端（SnowLuma / NapCat 等；只在跑 QQ 桥接时需要） |
 | 系统 | **Linux / macOS / WSL**（原生 Windows 走 WSL；TUI 不是必须） |
-| 常驻 | `tmux`（QQ 桥接和家会话跑在里面；`lwctl start` 一键拉起） |
+| 常驻 | `tmux`（QQ 桥接、家会话和 `inner` 旁路跑在里面；`lwctl start` 一键拉起） |
 | 可选 | `imagemagick` / `ffmpeg`（超 8MB 的 QQ 图片自动缩） |
 
 ## 安装
@@ -76,7 +76,7 @@ cd life-world
 4. 把扩展软链到 pi 的自动发现目录：
    - 全局：`~/.pi/agent/extensions/life-world/index.ts`
    - 项目级：`<仓库>/.pi/extensions/life-world/index.ts`
-5. 把 `browser-*`、`pi-qq-bridge.mjs`、`pi-home-rpc.mjs`、`lwboard.mjs`、三份 `start-{linux,macos,wsl}.sh` 复制到 `~/.local/share/life-world/bin/`，并放一份扩展在 `~/.local/share/life-world/ext/`（桥接脚本默认从那里找）。
+5. 把 `browser-*`、`pi-qq-bridge.mjs`、`pi-home-rpc.mjs`、`pi-inner.mjs`、`inner-core.mjs`、`pad-store.mjs`、`lwboard.mjs`、三份 `start-{linux,macos,wsl}.sh` 复制到 `~/.local/share/life-world/bin/`，并放一份扩展在 `~/.local/share/life-world/ext/`（桥接脚本默认从那里找）。
 
 **扩展会自己在每轮开始前确保世界规则在 system 里**（`prompt/world.md` 缺失时用 `modules/` 现拼，同时把 `modules/help/` 写成 `$ROOT/help.md`），所以不需要 `--append-system-prompt`，也不需要改 `APPEND_SYSTEM.md`。
 
@@ -144,8 +144,9 @@ pi          # TUI，已经带 life-world
 
 - **桥接守护**：家会话每个 tick 检查 `status/qq-*.json` 心跳；超过 `guard.staleSeconds` 没更新就调 `lwctl restart qq` 拉起，冷却 `guard.cooldownMinutes`。
 - **家会话自愈**：`home-rpc.mjs` 的 pi 子进程退出后自动重启（2s 起指数退避，最长 60s；稳定跑满 1 分钟重置），`SIGTERM/SIGINT` 时才真正退出。
+- **inner 旁路**：`inner.mjs` 独立常驻进程（不加载扩展/工具、不继承人格），单次判定失败/超时只记 `inner.log` 不影响聊天；每次判定起一轮 `pi -p --no-session --no-tools --no-extensions` 子进程。
 - **tmp 清理**：每天一次，删除 `worlds/default/tmp/` 里超过 `cleanup.tmpMaxAgeHours` 的附件。
-- **日志轮转**：`debug.log`（5MB）、`qq-bridge.log`、`home-rpc.log` 超限自动切 `.1`。
+- **日志轮转**：`debug.log`（5MB）、`qq-bridge.log`、`home-rpc.log`、`inner.log` 超限自动切 `.1`。
 
 ```json
 "guard": { "enabled": true, "staleSeconds": 300, "cooldownMinutes": 10, "allowRestart": true },
@@ -212,8 +213,8 @@ pi          # TUI，已经带 life-world
 
 ### 多窗口时间线
 
-每个窗口（home / qq / cli / api）在每轮结束时往 `timeline.jsonl` 追加一行 `{t, roleKey, who, text(100 字)}`，只保留 48 小时；群聊不参与。
-每次 `before_agent_start` 读游标（`timeline-seen/<窗口>.json`）之后、**别的窗口**的事件，最多注入最近 10 条，更早的压成一句「更早还有 N 条（home 4、qq 17），最早 18:20」。
+每个窗口（home / qq / cli / api）在每轮结束时往 `timeline.jsonl` 追加一行 `{t, roleKey, who, text(100 字摘要), full(正文全文，超 4000 字才截断), model, real}`，只保留 48 小时；群聊不参与。
+每次 `before_agent_start` 读游标（`timeline-seen/<窗口>.json`）之后、**别的窗口**的事件，最多注入最近 10 条，更早的压成一句「更早还有 N 条（home 4、qq 17），最早 18:20」；`inner` 旁路写入的提醒事件优先展示、不占这 10 条额度（显示为「旁路 · 内心」）。
 它只是交接班时对一下表，不是长期记忆；更早的靠 `memory_search`。
 
 ### OpenAI 兼容网关（默认关）
@@ -247,7 +248,7 @@ pi          # TUI，已经带 life-world
 
 ```bash
 lwctl          # 交互菜单：列出会话 → 选一个 → 选本地/在线/自定义模型
-lwctl status   # 直接打印：qq / home / cli-<pid> / group:<群号> 现在各用什么模型
+lwctl status   # 直接打印：api / inner / home / qq / cli-<pid> / group:<群号> 现在各用什么模型
 lwctl targets  # 列出当前可切换目标
 lwctl set qq cloud        # 脚本方式：把 QQ 私聊切到在线
 lwctl set home local
@@ -258,8 +259,8 @@ lwctl backup [--private]           # 世界数据快照到 worlds/backup（git �
 lwctl backup --gc                  # 压缩快照仓库
 lwctl backup --reset               # 彻底删掉快照目录（手动清理用）
 lwctl backups                      # 看最近快照
-lwctl tail [qq|home|debug] [行数]   # 看日志
-lwctl restart [qq|home|gateway|all]        # 重启常驻窗口
+lwctl tail [qq|home|inner|debug] [行数]   # 看日志
+lwctl restart [qq|home|inner|gateway|all]        # 重启常驻窗口
 lwctl start                        # 起全部常驻（按平台挑 start-*.sh）
 lwctl stop                         # 停全部常驻
 lwctl branches [--json]            # 列可更新的远程分支（只看 pi 版分支）
@@ -298,7 +299,7 @@ lwctl board stop
 
 **PAD 情绪轨迹（v1.19.2 / v1.20.0 两层）**：每次 PAD 更新/释放会追加 `identity/情绪-历史.jsonl`（存 `fast`/`slow` 两层，超 256KB 自动裁剪最近 14 天 / 2000 条）；`/api/emotion?hours=` 用 `buildPadSeries` 按快慢张力模型展开两层衰减轨迹，`/api/overview` 带结构化 `emotion` 快照（含 `slow`/`slowLabel`）。看板「此刻」右侧 Canvas 2D 无边框渐变三维情绪场（v1.20.1 去边界、细虚线轨迹、聚焦慢层与情绪场）：球面经纬网格、A 轴释放阈值刻度（0.6 涌动提醒 / 0.8 宣泄解禁 / 0.9 爆发解禁）、渐变坐标轴、快层/慢层连续细虚线轨迹（跨点连续、颜色随时间渐变）、情绪场图层（快层当前点三维球壳场域，半径按 ALMA 24 个情绪标签的最近邻距离的一半计算，带当前情绪名 + 慢层→快层张力连线）、释放星芒/流动光点，支持 1h/6h/24h、快层/慢层/情绪场开关、聚焦快层/聚焦慢层（快层或慢层当前点平滑居中放大 1.9x，互斥可取消）、重置视角、放大全屏、拖动旋转/滚轮缩放/双击复位/悬停与方向键读数；左侧为当前情绪、背景心情、三轴状态条（含慢层刻度）与快慢层说明。
 
-**结构化聊天与 PAD 情绪（v1.19）**：QQ 私聊里模型最终回复按 `<inner>…<pad p="…" a="…" d="…">…</pad></inner><reply>…</reply>` 输出，桥接只发 `<reply>`、归档/时间线只留可见回复；CLI 终端和 home 会话不要求 `<inner>/<reply>`，只在最终回复末尾另起一行附 `<pad p="…" a="…" d="…">可选一句原因</pad>`（`parsePadOnlyReply` 只认末尾标签），`message_end` 解析后替换最终消息去掉标签，归档/时间线同样只留正文；`pi/bin/pad-state.mjs` 把 PAD 偏移限幅累积、衰减，并按 ALMA 24 个情绪词的 PAD 坐标固定最近邻换算成情绪标签注入状态行（只看唤醒 A：≥0.6「情绪开始涌动，意志力逐渐减弱」/ ≥0.8「难以控制涌动的情绪，但未到极限」+ 情感宣泄解禁/ ≥0.9「你逼近极限，已经无法忍耐躁动的情绪，急需释放」+ 情感爆发解禁，解禁可调可不调）；`mood` 工具提供 `status` 查看与 `release` 释放：A<0.8 拒绝；调用后冻结 3 轮（从调用轮算起，心情显示「情绪宣泄中/情绪爆发中」，冻结期间忽略新 `<pad>`、余波回复不计轮次），满 3 轮回落（宣泄 P×0.4/A×0.6/D×0.4；爆发 P×0.4、A/D 直接降到 −0.3），10 分钟无新回复判失败并自然回落；历史用 `release-hold` + `holdUntil` 记录冻结平台。
+**inner 旁路与纯文本主回复（v1.24.0）**：QQ 私聊 / CLI / home 不再输出 `<inner>/<reply>/<pad>`，主回复纯文本（QQ 仍按换行拆气泡，`thinking` 不外发，工具轮正文当应声）；`message_end` 不再解析/替换标签，删除 `reply-format.mjs`。情绪偏移由常驻 `inner`（`pi/bin/inner.mjs`，lwctl 管理的 tmux 窗口，看板会话卡片排在 `api` 和 `home` 之间）判定：盯 `timeline.jsonl`，只对同窗口真实用户轮的 AI 最终回复（`real: true`）触发，取该窗口最近 3 条事件（`full` 正文全文，超 4000 字截断防爆）作为输入；每次都是一轮全新的单轮 `pi -p --no-session --no-tools --no-extensions --system-prompt <判定提示词>`，**不继承人格**，模型跟随触发事件记录的窗口模型（`event.model`）；原始输出不进会话/时间线。判定提示词在 `pi/bin/inner-core.mjs`：精准 PAD 三轴（独立、双极锚点、负值只表示方向不代表不好、±0.25 幅度、示例）+ `attune`（是否忽略用户情绪、自顾自讲道理/记账/讨债/翻旧账/较真式争辩）；行式输出 `p=…` `a=…` `d=…` `reason=…` `attune=yes|no`。后台解析：`p/a/d` 经 `pi/bin/pad-store.mjs` 写入 `identity/情绪.json`（单轮 ±0.25，释放冻结期忽略）；`attune=no` 时后台手动往时间线插一条固定提醒事件（「快停止，你现在忽略了用户的情绪，重新把用户放在考虑的第一位。」），无冷却、每次 no 都插，下一轮 3 条窗口自带上一轮正好复核改善（yes 即停）。时间线事件新增 `full`/`model`/`real`/`hold`（`hold: true` = 该轮处于释放冻结期，`inner` 跳过这一轮的 PAD 偏移）；提醒事件 `roleKey: "inner"`，注入时优先展示。`pad-store.mjs` 提供共享的情绪状态/展示文档/历史存盘与 `.world.lock`；主会话最终回复照旧推进释放轮次，`mood` 工具与释放状态机（A<0.8 拒绝、冻结 3 轮、宣泄/爆发额度、10 分钟超时）不变；看板 `inner` 卡片不提供手动切模型（自动跟随触发窗口）。
 
 ### 世界快照
 
@@ -345,6 +346,9 @@ TZ=Asia/Shanghai node pi/bin/qq-bridge.mjs
 
 # 家会话（定时器）
 TZ=Asia/Shanghai node pi/bin/home-rpc.mjs
+
+# 旁路 inner（盯时间线做 PAD/attune 判定）
+TZ=Asia/Shanghai node pi/bin/inner.mjs
 
 # 单独测扩展（显式加载；全局安装后直接 pi 也行）
 pi -p --model deepseek-flash --no-skills --no-prompt-templates \
@@ -396,6 +400,9 @@ pi/
 ├── bin/rpc-adapter.mjs      pi RPC 报文契约（升级只改这里）
 ├── bin/qq-bridge.mjs        OneBot WS ↔ pi RPC 桥接
 ├── bin/home-rpc.mjs         家会话 RPC 常驻（定时器）
+├── bin/inner.mjs            inner 旁路常驻（盯时间线 → 单轮判定 → 写 PAD / 插提醒）
+├── bin/inner-core.mjs       inner 判定提示词、同窗口取 3 条、行式解析
+├── bin/pad-store.mjs        PAD 状态/展示文档/历史存盘与跨进程锁（扩展与 inner 共用）
 ├── build-prompt.mjs         从 ../modules/*.md 生成 prompt/world.md；从 ../modules/help/*.md 生成 $ROOT/help.md
 ├── install.sh               安装/生成提示词
 ├── config.example.json      配置示例

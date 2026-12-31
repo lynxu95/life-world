@@ -1,18 +1,23 @@
-// 情绪层回归：PAD 状态 / 结构化 <inner>/<reply> / 情绪释放工具 / 系统提示词
+// 情绪层回归：PAD 状态 / inner 旁路 / 情绪释放工具 / 系统提示词 / 看板情绪
 // 跑法：node pi/tests/mood-sysprompt.test.mjs
 import { spawn } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { parsePadOnlyReply, parsePadTag, parseStructuredReply, visibleReply } from "../bin/reply-format.mjs"
 import { applyPadDelta, buildPadSeries, decayPadState, emotionLabelText, emptyPadState, normalizePadState, notePadReleaseRound, padEmotion, padWarning, pendingReleaseLabel, PAD_CATHARSIS_TEXT, PAD_COOLDOWN_TEXT, PAD_CRITICAL_TEXT, PAD_EMOTION_LABELS, PAD_FAST_HALF_LIFE_MS, PAD_RELEASE_KEEP, PAD_RELEASE_ROUNDS, PAD_RELEASE_TIMEOUT_MS, PAD_SLOW_COUPLING, PAD_SLOW_HALF_LIFE_MS, PAD_WARN_TEXT, renderPadDoc, startPadRelease } from "../bin/pad-state.mjs"
+import { parseInnerOutput, pickWindow, formatInnerInput, INNER_SYSTEM_PROMPT, INNER_HINT_TEXT } from "../bin/inner-core.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const EXT = readFileSync(join(HERE, "..", "ext", "life-world.ts"), "utf8")
 const LWBOARD = readFileSync(join(HERE, "..", "bin", "lwboard.mjs"), "utf8")
 const QQBRIDGE = readFileSync(join(HERE, "..", "bin", "qq-bridge.mjs"), "utf8")
 const BOARD = readFileSync(join(HERE, "..", "bin", "board.html"), "utf8")
+const INNER = readFileSync(join(HERE, "..", "bin", "inner.mjs"), "utf8")
+const INNERCORE = readFileSync(join(HERE, "..", "bin", "inner-core.mjs"), "utf8")
+const PADSTORE = readFileSync(join(HERE, "..", "bin", "pad-store.mjs"), "utf8")
+const LWCTL = readFileSync(join(HERE, "..", "bin", "lwctl.mjs"), "utf8")
+const INSTALL = readFileSync(join(HERE, "..", "install.sh"), "utf8")
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 let failed = 0
 const good = (name, cond, detail = "") => {
@@ -20,99 +25,53 @@ const good = (name, cond, detail = "") => {
   if (!cond) failed++
 }
 
-// —— 结构化回复解析 ——
-const raw = '<inner>\n用户：在聊价值观\n判断：我不同意但不必要求证明\n<pad p="0.25" a="-0.10" d="0.05">有点被触动</pad>\n</inner>\n<reply>我明白你的意思了～</reply>'
-const parsed = parseStructuredReply(raw)
-good("结构解析：只取 reply，不带 inner/pad", parsed.reply === "我明白你的意思了～" && parsed.structured && !!parsed.pad)
-good("结构解析：PAD 三个数", parsed.pad?.p === 0.25 && parsed.pad?.a === -0.1 && parsed.pad?.d === 0.05)
-good("结构解析：visibleReply 兼容无标签文本", visibleReply("普通回复") === "普通回复")
-good("结构解析：缺 reply 时剥掉 inner 不泄露", visibleReply("<inner>内心</inner>").replace(/\s/g, "") === "")
-good("结构解析：坏 pad 返回 null", parsePadTag('<pad p="1" a="2">x</pad>') === null)
-good("结构解析：未闭合 inner 不泄露", visibleReply("<inner>用户：测试\n判断：内心") === "")
-good("结构解析：多段 inner 最后一个未闭合仍不泄露", parseStructuredReply("<inner>secret1</inner>\n<inner>secret2").reply === "" && parseStructuredReply("<inner>a</inner><inner>b</inner><inner>c").reply === "")
-good("结构解析：带属性的 reply 标签", parseStructuredReply('<inner>x</inner><reply lang="zh">正文</reply>').reply === "正文")
-good("结构解析：多个 pad 取最后一个合法值", parsePadTag('<pad p="0" a="0" d="0">示例</pad><pad p="0.5" a="25%" d="-0.1">实际</pad>')?.a === 0.25)
-good("结构解析：越界 pad 数值夹到 -1~1", (() => {
-  const p = parsePadTag('<pad p="9" a="-9" d="0.5">x</pad>')
-  return p && p.p === 1 && p.a === -1 && p.d === 0.5
+// —— inner 旁路判定（行式解析 / 同窗口三条 / 提示词） ——
+const parsedInner = parseInnerOutput("p=0.06\na=0.03\nd=-0.04\nreason=被夸了，有点开心\nattune=yes\n")
+good("inner 解析：行式五字段", !!parsedInner && parsedInner.pad.p === 0.06 && parsedInner.pad.a === 0.03 && parsedInner.pad.d === -0.04 && parsedInner.reason === "被夸了，有点开心" && parsedInner.attune === "yes")
+good("inner 解析：attune=no / 代码围栏 / 中英文冒号容错", (() => {
+  const r = parseInnerOutput("```\nP: -0.1\nA：0.2\nD: -0.05\nreason: 有点委屈\nattune: NO\n```\n")
+  return !!r && r.pad.p === -0.1 && r.pad.a === 0.2 && r.pad.d === -0.05 && r.reason === "有点委屈" && r.attune === "no"
 })())
-good("结构解析：只认 inner 内的 pad，reply 里复述的标签不计入", (() => {
-  const r = parseStructuredReply('<inner>x</inner><reply>你发的 <pad p="0.9" a="0.9" d="0.9"> 好有趣</reply>')
-  return r.pad === null && !r.reply.includes("0.9") && r.reply.includes("好有趣")
+good("inner 解析：数值夹到 -1~1；缺轴 pad=null 但 attune 仍可取；完全无效返回 null", (() => {
+  const a = parseInnerOutput("p=9\na=-9\nd=0.1\nattune=yes")
+  const b = parseInnerOutput("p=0.1\na=0.2\nattune=yes")
+  const c = parseInnerOutput("我看不懂这句话")
+  return a.pad.p === 1 && a.pad.a === -1 && a.pad.d === 0.1 && b.pad === null && b.attune === "yes" && c === null
 })())
-good("结构解析：普通文本提到 <inner> 不当作结构化回复", (() => {
-  const s = "HTML 里的 <inner> 是标签"
-  return visibleReply(s) === s && parseStructuredReply(s).structured === false
+good("inner 解析：负号 U+2212 / 多余文字行忽略", (() => {
+  const r = parseInnerOutput("好的，结果如下：\np=−0.08\na=0.12\nd=0.00\nreason=被反驳了\nattune=yes")
+  return !!r && r.pad.p === -0.08 && r.pad.a === 0.12 && r.pad.d === 0 && r.attune === "yes"
 })())
-good("结构解析：多个 <reply> 块按顺序换行拼接（多气泡）", (() => {
-  const r = parseStructuredReply('<inner>pad<pad p="0.1" a="0.2" d="0.3">x</pad></inner>\n<reply>一</reply>\n<reply>二</reply>\n<reply>三</reply>')
-  return r.reply === "一\n二\n三" && r.pad?.p === 0.1 && r.pad?.a === 0.2 && r.pad?.d === 0.3 && r.structured === true
+good("inner 解析：容忍列表/编号/加粗/同行逗号分隔格式", (() => {
+  const a = parseInnerOutput("- p=0.10\n- a=-0.05\n- d=0.02\n- reason=还行\n- attune=no")
+  const b = parseInnerOutput("**p=0.10**\n**a=0.05**\n**d=0.00**\n**attune=yes**")
+  const c = parseInnerOutput("p=0.10, a=0.05, d=-0.02, attune=no")
+  const d = parseInnerOutput("1. p: 0.10\n2. a: 0.05\n3. d: 0.00\n4. attune: yes")
+  return !!a && a.pad.p === 0.1 && a.pad.a === -0.05 && a.pad.d === 0.02 && a.attune === "no" && a.reason === "还行" &&
+    !!b && b.pad.p === 0.1 && b.pad.a === 0.05 && b.pad.d === 0 && b.attune === "yes" &&
+    !!c && c.pad.p === 0.1 && c.pad.a === 0.05 && c.pad.d === -0.02 && c.attune === "no" &&
+    !!d && d.pad.p === 0.1 && d.pad.a === 0.05 && d.attune === "yes"
 })())
-good("结构解析：正文里字面提到 <inner>/<reply> 不误判未闭合、保留文字", (() => {
-  const a = parseStructuredReply('<inner>思考</inner>\n倒也不全是——写 <inner> 那部分我不觉得累。\n下一行')
-  const b = parseStructuredReply('<inner>x</inner>\n我也提一下 <reply> 这个标签')
-  return a.reply === "倒也不全是——写 <inner> 那部分我不觉得累。\n下一行" && b.reply === "我也提一下 <reply> 这个标签"
+good("inner 解析：空数值（p=）不当成 0，视为缺失轴", (() => {
+  const r = parseInnerOutput("p=\na=0.1\nd=0.1\nattune=yes")
+  return !!r && r.pad === null && r.attune === "yes"
 })())
-good("结构解析：行首第二段未闭合 inner 仍安全为空", parseStructuredReply('<inner>secret1</inner>\n<inner>secret2').reply === "" && parseStructuredReply('<inner>a</inner>\n正文\n<inner>secret').reply === "")
-good("结构解析：无 reply 标签时 inner 后多行纯文本全保留", parseStructuredReply('<inner>x</inner>\n第一行\n第二行').reply === "第一行\n第二行")
-good("结构解析：全空/纯空白 reply 块返回空、不外发 <reply> 标签", (() => {
-  const a = parseStructuredReply('<inner>x</inner><reply></reply>')
-  const b = parseStructuredReply('<inner>x</inner><reply>   </reply><reply></reply>')
-  return a.reply === "" && b.reply === "" && !a.reply.includes("<reply") && !b.reply.includes("<reply")
+good("inner 窗口：同窗口最近 3 条（含触发条），不混别的窗口/旁路提醒，用 full 全文", (() => {
+  const events = [
+    { t: "2026-12-31T11:00:00.000Z", roleKey: "qq", who: "用户", text: "a", full: "用户第一句" },
+    { t: "2026-12-31T11:00:01.000Z", roleKey: "home", who: "我", text: "x" },
+    { t: "2026-12-31T11:00:02.000Z", roleKey: "qq", who: "我", text: "b", full: "我上一句回复" },
+    { t: "2026-12-31T11:00:03.000Z", roleKey: "qq", who: "用户", text: "c", full: "用户完整这句" },
+    { t: "2026-12-31T11:00:04.000Z", roleKey: "inner", who: "内心", text: "提醒" },
+    { t: "2026-12-31T11:00:05.000Z", roleKey: "qq", who: "我", text: "d", full: "我完整这句", real: true },
+  ]
+  const win = pickWindow(events, 5, 3)
+  const txt = formatInnerInput(win)
+  return win.length === 3 && win.every((e) => e.roleKey === "qq") && win[2].text === "d" && win[0].text === "b" && txt.includes("我完整这句") && txt.includes("用户完整这句") && txt.includes("我上一句回复") && !txt.includes("提醒") && !txt.includes("home")
 })())
-good("结构解析：有完整 reply 块时忽略块外第二个已闭合 inner，且保留 pad", (() => {
-  const r = parseStructuredReply('<inner>a<pad p="0.2" a="0.3" d="0.1">x</pad></inner>\n<reply>hi</reply>\n<inner>b</inner>')
-  const r2 = parseStructuredReply('<inner>a</inner>\n正文\n<inner>b</inner>\n<reply>x</reply>')
-  return r.reply === "hi" && r.pad?.p === 0.2 && r.pad?.a === 0.3 && r.pad?.d === 0.1 && r2.reply === "x"
-})())
-good("结构解析：未闭合 <reply> 开头只剥开标签，保留正文", (() => {
-  const a = parseStructuredReply('<inner>x</inner>\n<reply>正文\n第二行')
-  const b = parseStructuredReply('<inner>x</inner>\n<reply> 这个标签')
-  return a.reply === "正文\n第二行" && !a.reply.includes("<reply") && b.reply === "这个标签"
-})())
-good("结构解析：多个已闭合 inner 取最后一个合法 pad；回复内配对 inner 清理", (() => {
-  const r = parseStructuredReply('<inner><pad p="0.1" a="0.1" d="0.1">一</pad></inner><inner><pad p="0.4" a="0.5" d="0.6">二</pad></inner><reply>示例：<inner>思考</inner>正文</reply>')
-  const crlf = parseStructuredReply('<INNER>x</INNER>\r\n<REPLY>第一行</REPLY>\r\n<REPLY>第二行</REPLY>')
-  return r.pad?.p === 0.4 && r.pad?.a === 0.5 && r.pad?.d === 0.6 && r.reply === "示例：正文" && crlf.reply === "第一行\n第二行"
-})())
-good("结构解析：结构路径无引号自闭合 <pad p=... d=.../> 可解析", (() => {
-  const r = parseStructuredReply('<inner>x<pad p=0.1 a=0.2 d=0.3/></inner><reply>hi</reply>')
-  return r.pad?.p === 0.1 && r.pad?.a === 0.2 && r.pad?.d === 0.3 && r.reply === "hi"
-})())
-good("结构解析：正文裸 <pad> 字面提及保留（只清带属性标签）", (() => {
-  const r = parseStructuredReply('<inner>x</inner><reply>标签写作 <pad> 结束</reply>')
-  return r.reply.includes("<pad>") && r.reply.includes("结束")
-})())
-good("结构解析：兼容 Markdown 代码围栏包裹的结构化输出", (() => {
-  const fence = String.fromCharCode(96, 96, 96)
-  const r = parseStructuredReply(fence + '\n<inner>x<pad p="0.1" a="0.2" d="0.3">y</pad></inner>\n<reply>正文</reply>\n' + fence)
-  return r.structured === true && r.reply === "正文" && r.pad?.a === 0.2
-})())
-good("PAD 上报：CLI/home 只认末尾 <pad>，正文完整保留", (() => {
-  const r = parsePadOnlyReply('整理完了，三件事都记住了。\n<pad p="0.2" a="0.1" d="-0.1">有点成就感</pad>\n')
-  return r.structured === true && r.reply === "整理完了，三件事都记住了。" && r.pad?.p === 0.2 && r.pad?.a === 0.1 && r.pad?.d === -0.1
-})())
-good("PAD 上报：自闭合 <pad /> 也可解析", (() => {
-  const r = parsePadOnlyReply('好的。<pad p="-0.1" a="0" d="0.3"/>')
-  return r.structured === true && r.reply === "好的。" && r.pad?.d === 0.3
-})())
-good("PAD 上报：正文中间/引用的 <pad> 不解析也不删除", (() => {
-  const s = '你发的 <pad p="0.9" a="0.9" d="0.9"> 我看到了，后面还有正文'
-  const r = parsePadOnlyReply(s)
-  return r.structured === false && r.pad === null && r.reply === s && parsePadOnlyReply("普通回复").reply === "普通回复"
-})())
-good("PAD 上报：末尾裸开标签（截断/漏闭合）原样保留，不误当自闭合", (() => {
-  const s = '正文 <pad p="0.2" a="0.2" d="0.2">'
-  return parsePadOnlyReply(s).pad === null && parsePadOnlyReply(s).reply === s
-})())
-good("PAD 上报：无引号自闭合 <pad p=... d=.../> 可解析", (() => {
-  const r = parsePadOnlyReply('好的。<pad p=0.1 a=0.2 d=0.3/>')
-  return r.structured === true && r.reply === "好的。" && r.pad?.p === 0.1 && r.pad?.d === 0.3
-})())
-good("PAD 上报：尾部连续多个 <pad> 全部剥离，取最后一个合法值", (() => {
-  const r = parsePadOnlyReply('正文\n<pad p="0.1" a="0.1" d="0.1">一</pad>\n<pad p="0.2" a="0.3" d="0.4">二</pad>')
-  return r.structured === true && r.reply === "正文" && r.pad?.p === 0.2 && r.pad?.a === 0.3 && r.pad?.d === 0.4
-})())
+good("inner 提示词：不继承人格，含 PAD 三轴/负值不代表不好/attune 判定/严格行式格式", INNER_SYSTEM_PROMPT.includes("不是对话参与者") && INNER_SYSTEM_PROMPT.includes("p 愉悦") && INNER_SYSTEM_PROMPT.includes("a 唤醒") && INNER_SYSTEM_PROMPT.includes("d 掌控") && INNER_SYSTEM_PROMPT.includes("负值只表示方向，不代表不好") && INNER_SYSTEM_PROMPT.includes("attune") && INNER_SYSTEM_PROMPT.includes("记账") && INNER_SYSTEM_PROMPT.includes("较真式争辩") && INNER_SYSTEM_PROMPT.includes("不要任何标题、序号、代码块") && INNER_SYSTEM_PROMPT.includes("attune=yes") && !INNER_SYSTEM_PROMPT.includes("你是铃") && !INNER_SYSTEM_PROMPT.includes("<pad"))
+good("inner 提醒文案：明确让 AI 停止忽略用户情绪、把用户放第一位", INNER_HINT_TEXT.includes("快停止") && INNER_HINT_TEXT.includes("忽略了用户的情绪") && INNER_HINT_TEXT.includes("放在考虑的第一位") && Array.from(INNER_HINT_TEXT).length <= 100)
+good("pad-store：情绪状态/展示文档/历史存盘与跨进程锁", PADSTORE.includes("readEmotionStateStrict") && PADSTORE.includes("persistEmotionState") && PADSTORE.includes("appendEmotionHistory") && PADSTORE.includes("renderPadDoc") && PADSTORE.includes("entry.holdUntil") && PADSTORE.includes("PAD_RELEASE_TIMEOUT_MS") && PADSTORE.includes(".world.lock") && PADSTORE.includes("情绪-历史.jsonl"))
 
 // —— PAD 快慢两层纯函数 ——
 const mkState = (fast, slow = { p: 0, a: 0, d: 0 }, updatedAt = 1000, extra = {}) => normalizePadState({
@@ -378,7 +337,7 @@ good("PAD 轨迹：hours 小于 1 时与接口一致按 1 小时", (() => {
 // —— 扩展源码断言 ——
 good("情绪：mood 工具变成 status/release", /name:\s*"mood"/.test(EXT) && /enum:\s*\["status",\s*"release"\]/.test(EXT) && EXT.includes("moodTool(params)"))
 good("情绪：mood 工具不在群聊注册", /if\s*\(CHANNEL !== "group"\)\s*addTool\(pi,\s*\{\s*name:\s*"mood"/.test(EXT))
-good("情绪：状态存 情绪.json，展示文档单个 心情.md", EXT.includes('const EMOTION_STATE_FILE = join(IDENTITY_DIR, "情绪.json")') && EXT.includes("persistEmotionState") && EXT.includes("renderPadDoc"))
+good("情绪：状态存盘走共享 pad-store（扩展/旁路同一套）", EXT.includes('from "../bin/pad-store.mjs"') && EXT.includes("persistEmotionState") && EXT.includes("readEmotionStateStrict") && PADSTORE.includes('EMOTION_STATE_FILE = join(IDENTITY_DIR, "情绪.json")') && !EXT.includes('const EMOTION_STATE_FILE = join(IDENTITY_DIR, "情绪.json")'))
 good("情绪：moodLine 读 PAD 状态而不是整篇 心情.md", (() => {
   const i = EXT.indexOf("function moodLine(")
   const j = EXT.indexOf("\n}", i)
@@ -386,40 +345,33 @@ good("情绪：moodLine 读 PAD 状态而不是整篇 心情.md", (() => {
   return fn.includes("readEmotionState()") && fn.includes("padEmotion") && !fn.includes("readText(MOOD_FILE)")
 })())
 good("情绪：不再引用 心情-存档", !EXT.includes("心情-存档") && !LWBOARD.includes("心情-存档"))
-good("情绪：结构化输出只在 QQ 私聊启用", EXT.includes('return CHANNEL === "qq" && ROLE !== "group" && !JUDGE'))
-good("情绪：系统提示含 <inner>/<pad>/<reply> 与反较真要求", EXT.includes('"<inner>"') && EXT.includes("<reply>") && EXT.includes("审稿/论辩评分") && EXT.includes("不要默认索要"))
-good("情绪：message_end 只解析结构化 <inner> 里的 pad 并写状态", EXT.includes("parseStructuredReply(messageText(message)).pad") && EXT.includes("handlePadTurn(pad, turnAfterglow)") && EXT.includes("const final = stop !== \"toolUse\" && stop !== \"error\" && stop !== \"aborted\""))
-good("情绪：结构化提示要求多气泡写在同一个 <reply> 内用换行分隔", EXT.includes("多条气泡写在同一个 <reply>…</reply> 里") && EXT.includes("每条最终文本只写一个 <reply> 块") && EXT.includes("不要重复写多个 <reply>"))
-good("情绪：CLI/home 只注入 PAD 上报块，不带聊天结构化", (() => {
-  const pin = EXT.indexOf("function padOnlyPromptBlock(")
-  const pj = EXT.indexOf("\n}", pin)
-  const padBlock = pin >= 0 && pj > pin ? EXT.slice(pin, pj) : ""
-  const hasStructured = EXT.includes("if (structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK)) prompt = `${prompt}\\n\\n${structuredPromptBlock()}`")
-  const hasPad = EXT.includes("else if (padOnlyEnabled() && !prompt.includes(PAD_ONLY_MARK)) prompt = `${prompt}\\n\\n${padOnlyPromptBlock()}`")
-  return hasStructured && hasPad && !EXT.includes("if (!cloudActive) {") && !padBlock.includes("<inner>") && !padBlock.includes("<reply>") && padBlock.includes("<pad") && EXT.includes('ROLE === "cli" || ROLE === "home"')
-})())
-good("情绪：CLI/home 输出剥离尾部 pad、解析 pad 并替换最终消息（含 toolUse 只剥不记）", EXT.includes("stripMessageTailPad(message)") && EXT.includes("if (final) handlePadTurn(stripped.pad, turnAfterglow)") && EXT.includes("if (replacement) return { message: replacement }") && EXT.includes("function assistantVisibleText(") && EXT.includes("function stripMessageTailPad("))
-good("情绪：云端/在线同样注入状态情绪、结构化提示、记忆块并记录 PAD；skill_run 不受云端/抽屉限制", EXT.includes('stateText(CHANNEL !== "group" && ROLE !== "api")') && EXT.includes('if (structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK))') && EXT.includes('handlePadTurn(pad, turnAfterglow)') && EXT.includes('if (final) handlePadTurn(stripped.pad, turnAfterglow)') && !EXT.includes('if (!cloudActive) {') && !EXT.includes('if (final && !cloudActive)') && EXT.includes('wantMemory = !haveBootstrap && CHANNEL !== "group"') && !EXT.includes("cloudPrivateBlocked") && !EXT.includes("云端模式不跑技能脚本") && !EXT.includes('if (o.local && modelIdOf(lastCtx) !== o.local)') && !EXT.includes("function cloudActiveFor") && !EXT.includes("wakeContextAllowed") && EXT.includes('content: "【机密内容，请回家后再看】"'))
+good("情绪：主会话不再注入结构化/PAD 提示词，也不解析任何标签", !EXT.includes("structuredPromptBlock") && !EXT.includes("padOnlyPromptBlock") && !EXT.includes("STRUCTURED_MARK") && !EXT.includes("PAD_ONLY_MARK") && !EXT.includes("padReportRules") && !EXT.includes("<inner>") && !EXT.includes("<reply>") && !EXT.includes("<pad ") && !EXT.includes("parseStructuredReply") && !EXT.includes("parsePadOnlyReply") && !EXT.includes("assistantVisibleText") && !EXT.includes("stripMessageTailPad") && !EXT.includes("structuredChatEnabled") && !EXT.includes("padOnlyEnabled"))
+good("情绪：message_end 不再解析标签；所有非群聊最终回复推进释放轮次", EXT.includes("function emotionTurnsEnabled(") && EXT.includes('return CHANNEL !== "group" && ROLE !== "group"') && EXT.includes("if (isAssistant && final && emotionTurnsEnabled())") && EXT.includes("handlePadTurn(turnAfterglow)") && EXT.includes("const final = isAssistant && stop !== \"toolUse\" && stop !== \"error\" && stop !== \"aborted\"") && !EXT.includes("const pad = parseStructuredReply"))
+good("情绪：归档/时间线直接留正文（不再剥离标签）", !EXT.includes("assistantVisibleText") && EXT.includes("if (role === \"user\") raw = cleanUserText(stripProfileHint(raw))") && EXT.includes("let raw = timelineTextOf(message)"))
+good("情绪：QQ 桥接直接发正文，工具轮应声不再依赖结构化标签", !QQBRIDGE.includes("parseStructuredReply") && !QQBRIDGE.includes("emptyStructured") && !QQBRIDGE.includes("reply-format") && QQBRIDGE.includes("const text = rpcTextOf(m)") && QQBRIDGE.includes("this.ackSent") && QQBRIDGE.includes("this.onAck(text)"))
+good("情绪：云端/在线同样注入状态情绪与记忆块；skill_run 等与云端/抽屉解耦", EXT.includes('stateText(CHANNEL !== "group" && ROLE !== "api")') && EXT.includes('wantMemory = !haveBootstrap && CHANNEL !== "group"') && !EXT.includes("cloudPrivateBlocked") && !EXT.includes("云端模式不跑技能脚本") && !EXT.includes("function cloudActiveFor") && !EXT.includes("wakeContextAllowed") && EXT.includes('content: "【机密内容，请回家后再看】"'))
 good("情绪：启动同步无状态也生成空展示文档", (() => {
   const i = EXT.indexOf("function syncEmotionDoc(")
   const j = EXT.indexOf("\n}", i)
   const fn = i >= 0 && j > i ? EXT.slice(i, j) : ""
   return !fn.includes("if (!existsSync(EMOTION_STATE_FILE)) return") && fn.includes("renderPadDoc(loaded.state)")
 })())
-good("情绪：归档与时间线按通道剥离 reply/pad", EXT.includes('if (role === "assistant") text = assistantVisibleText(text).trim()') && EXT.includes('if (role === "assistant") raw = assistantVisibleText(raw)'))
-good("情绪：QQ 桥接只对 QQ 私聊剥离 reply，空结构化回复兜底", QQBRIDGE.includes("this.channel === \"qq\" ? visibleReply(rawText) : rawText") && QQBRIDGE.includes("emptyStructured") && QQBRIDGE.includes("collected.push(\"……\")"))
 good("情绪：释放走开始→冻结→三轮/超时状态机", EXT.includes("startPadRelease(decayed, now, releaseScope())") && EXT.includes("notePadReleaseRound(raw, now, releaseScope())") && EXT.includes("settlePendingRelease()") && EXT.includes("release-failed") && EXT.includes("release-hold") && EXT.includes('res.reason === "cooldown"') && EXT.includes("刚释放过，还在冷却中") && EXT.includes("还没到宣泄点"))
 good("情绪：每日回顾提示改成 PAD 语义", !EXT.includes("心情用 mood 工具维护（到期自动失效") && EXT.includes("情绪由 PAD 状态后台维护"))
 good("情绪：lwboard 用 PAD 状态生成概览情绪（快层当前 + 慢层标签）", LWBOARD.includes('join(WORLD, "identity", "情绪.json")') && LWBOARD.includes("padWarning(st, now)") && LWBOARD.includes("emotionLabelText") && LWBOARD.includes("slowLabel") && LWBOARD.includes("st.fast"))
-good("情绪：PAD 历史落盘两层、释放标记与冻结 holdUntil", EXT.includes('const EMOTION_HISTORY_FILE = join(IDENTITY_DIR, "情绪-历史.jsonl")') && EXT.includes("appendEmotionHistory(state, kind)") && EXT.includes("fast: state.fast, slow: state.slow") && EXT.includes('persistEmotionState(res.state, "release")') && EXT.includes('persistEmotionState(res.state, "release-hold")') && EXT.includes("entry.holdUntil") && EXT.includes("PAD_RELEASE_TIMEOUT_MS"))
-good("情绪：PAD 上报指令三轴独立、含负向锚点且强调负值不代表不好", (() => {
-  const fn = EXT.slice(EXT.indexOf("function padReportRules()"), EXT.indexOf("function structuredPromptBlock()"))
-  const st = EXT.slice(EXT.indexOf("function structuredPromptBlock()"), EXT.indexOf("function padOnlyPromptBlock()"))
-  const po = EXT.slice(EXT.indexOf("function padOnlyPromptBlock()"), EXT.indexOf("function moodTool("))
-  return fn.includes("每条最终回复都必须带完整的 <pad ...>...</pad>") && fn.includes("不要写成 [pad]") && fn.includes("三轴各自独立判断") && fn.includes("±0.05 小幅、±0.15 中幅、±0.25 强") && fn.includes("多数回合不超过 0.1") && fn.includes("负值只表示方向") && fn.includes("不代表不好") && fn.includes("被否定/冷落/无聊/被冒犯 → −") && fn.includes("兴奋/紧张/被戳中/来劲 → +") && fn.includes("被牵着走/被命令/顺从/没把握 → −") && fn.includes("用户吩咐做琐事 → p=0.00 a=-0.05 d=-0.08") && fn.includes("p=0.03 a=-0.10 d=0.00") && !fn.includes("以 <pad ...>...</pad> 结尾") && st.includes("...padReportRules()") && po.includes("...padReportRules()") && st.includes("<pad> 只能放在 <inner> 里一次") && po.includes("最后检查一遍")
-})())
+good("情绪：PAD 历史落盘两层、释放标记与冻结 holdUntil（pad-store）", PADSTORE.includes("appendEmotionHistory(state, kind)") && PADSTORE.includes("fast: state.fast, slow: state.slow") && PADSTORE.includes("entry.holdUntil") && PADSTORE.includes("PAD_RELEASE_TIMEOUT_MS") && EXT.includes('persistEmotionState(res.state, "release")') && EXT.includes('persistEmotionState(res.state, "release-hold")'))
+good("情绪：PAD 判定提示词在 inner-core：三轴独立、含负向锚点、负值不代表不好、无标签要求", INNERCORE.includes("三轴各自独立判断") && INNERCORE.includes("负值只表示方向，不代表不好") && INNERCORE.includes("被否定/冷落/被冒犯/受挫/无聊 → 负") && INNERCORE.includes("被牵着走/被命令/顺从/没把握/理亏 → 负") && INNERCORE.includes("用户吩咐做琐事 → p=0.00 a=-0.05 d=-0.08") && INNERCORE.includes("p=0.03 a=-0.10 d=0.00") && INNERCORE.includes("多数回合在 ±0.05 到 ±0.15") && !INNERCORE.includes("<pad"))
 good("情绪：释放提示/工具文档按 A 解锁、情绪宣泄/情绪爆发中与三轮冻结超时", EXT.includes("情感宣泄已解禁") && EXT.includes("情感爆发已解禁") && EXT.includes("也可不调用") && EXT.includes("情绪宣泄中") && EXT.includes("情绪爆发中") && EXT.includes("10 分钟没有新回复") && EXT.includes("P×0.4 / A×0.6 / D×0.4") && EXT.includes("A 与 D 直接降到 -0.3") && EXT.includes("还没到宣泄点") && EXT.includes("冻结在调用时的极限值") && EXT.includes("连续 3 轮") && !EXT.includes("要求尽快释放") && !EXT.includes("要求立刻释放"))
-good("情绪：张力模型只把偏移加到快层、冻结期间忽略偏移并推进轮次", EXT.includes("applyPadDelta(raw, delta, now)") && EXT.includes("handlePadTurn(stripped.pad, turnAfterglow)") && EXT.includes("if (afterglow) return true") && EXT.includes("notePadReleaseRound(raw, now, releaseScope())") && EXT.includes("pendingReleaseLabel") && EXT.includes("正在${pl}：") && !EXT.includes("正在${pl}中") && !EXT.includes("正在${pendingReleaseLabel(res.pending)}中"))
+good("情绪：释放轮次推进（冻结期跳过余波）；inner 旁路异步写 PAD、冻结期忽略", EXT.includes("if (afterglow) return true") && EXT.includes("notePadReleaseRound(raw, now, releaseScope())") && EXT.includes("pendingReleaseLabel") && EXT.includes("正在${pl}：") && !EXT.includes("正在${pl}中") && !EXT.includes("正在${pendingReleaseLabel(res.pending)}中") && INNER.includes("applyPadDelta(loaded.state, parsed.pad, Date.now())") && INNER.includes('if (loaded.state.pendingRelease) return { ok: true, skipped: "release-hold" }') && INNER.includes("if (ev.hold === true)") && INNER.includes("pad skipped (release-hold event)") && INNER.includes("withWorldLock("))
+good("时间线：事件带 full 全文/model/real 真实用户轮/hold 冻结标记", EXT.includes("full: Array.from(raw.trim()).slice(0, 4000).join(\"\")") && EXT.includes("...(model ? { model } : {})") && EXT.includes("...(realTurn ? { real: true } : {})") && EXT.includes("...(realTurn && turnReleaseHold ? { hold: true } : {})") && EXT.includes('const realTurn = role === "assistant" && turnRealUser && !turnAfterglow') && EXT.includes("turnRealUser = !turnAfterglow && !utext.includes(WAKE_MARK)") && EXT.includes("if (raw.pendingRelease) turnReleaseHold = true") && EXT.includes("if (isAssistant && final) { turnAfterglow = false; turnRealUser = false; turnReleaseHold = false }"))
+good("时间线：inner 提醒优先展示、不占最近 10 条；旁路标签映射", EXT.includes('const innerHints = rest.filter((e) => e.roleKey === "inner").slice(-5)') && EXT.includes("const shown = [...innerHints, ...recent].sort(") && EXT.includes('k === "inner" ? "旁路" : k') && EXT.includes("const last = rest[rest.length - 1]"))
+good("inner 旁路：盯时间线、只认同窗口真实用户轮最终回复、单轮新会话、跟随触发窗口模型", INNER.includes("TIMELINE_FILE = join(ROOT, \"timeline.jsonl\")") && INNER.includes("ev.who !== \"我\" || ev.real !== true") && INNER.includes("pickWindow(events, idx, 3)") && INNER.includes("\"--no-session\"") && INNER.includes("\"--no-tools\"") && INNER.includes("\"--no-extensions\"") && INNER.includes("\"--system-prompt\"") && INNER.includes("const model = String(ev.model || \"\").trim() || currentModel") && INNER.includes("\"--model\", model") && INNER.includes("\"--thinking\", \"off\""))
+good("inner 旁路：attune=no 时后台手动插提醒事件；原始输出不进时间线", INNER.includes('if (parsed.attune === "no")') && INNER.includes("appendHint()") && INNER.includes('roleKey: "inner", who: "内心"') && INNER.includes("INNER_HINT_TEXT") && !INNER.includes("appendFileSync(TIMELINE_FILE, JSON.stringify(parsed") && INNER.includes("else if (parsed.attune === \"yes\")"))
+good("inner 旁路：状态心跳/日志/游标落盘，失败不影响聊天", INNER.includes("status") && INNER.includes("inner-${process.pid}.json") && INNER.includes("inner-state.json") && INNER.includes("inner.log") && INNER.includes("parse failed") && INNER.includes("judge failed") && INNER.includes("timeout"))
+good("模型切换/模式统计排除 inner（自动跟随，不消费控制队列）", EXT.includes('if (String(s.roleKey) === "inner") continue') && EXT.includes("function activeSessionSummaries") && EXT.includes("const list = activeSessionSummaries()"))
+good("lwctl：常驻脚本存在性校验、inner 未运行提示、交互菜单不列 inner", LWCTL.includes("缺少 ${scriptPath}") && LWCTL.includes("inner 旁路未在运行：情绪/attune 不会更新") && LWCTL.includes('sessions().filter((s) => s.roleKey !== "inner")'))
+good("看板与 lwctl：inner 会话排在 api 和 home 之间，卡片自动跟随模型/可重启", LWBOARD.includes("({ api: 0, inner: 1, home: 2, qq: 3 })") && LWCTL.includes("({ api: 0, inner: 1, home: 2, qq: 3 })") && BOARD.includes("const autoInner = s.roleKey === \"inner\"") && BOARD.includes("自动跟随触发窗口模型") && BOARD.includes("重启 inner 旁路会话") && LWBOARD.includes('target === "inner"') && BOARD.includes("if (!autoInner) {") && BOARD.includes('if (autoInner) act.append(Object.assign(document.createElement("span"), { className: "muted", textContent: "自动跟随触发窗口模型" }))') && BOARD.includes('<option value="inner">旁路 inner</option>') && LWBOARD.includes('inner: "inner.log"'))
+good("lwctl / install：inner 常驻窗口起停、日志、更新重启、安装脚本", LWCTL.includes('run("inner", "pi-inner.mjs")') && LWCTL.includes('inner: "inner.log"') && LWCTL.includes('["restart", "inner"]') && LWCTL.includes("inner 自动跟随触发窗口的模型") && INSTALL.includes('cp "$SRC"/bin/inner.mjs "$ROOT/bin/pi-inner.mjs"') && INSTALL.includes("inner-core.mjs") && INSTALL.includes("pad-store.mjs") && !INSTALL.includes('cp "$SRC"/bin/reply-format.mjs') && INSTALL.includes('rm -f "$ROOT/bin/reply-format.mjs"'))
 good("情绪：lwboard 暴露 /api/emotion 轨迹接口与 ALMA 24 个情绪坐标", LWBOARD.includes('url.pathname === "/api/emotion"') && LWBOARD.includes("buildPadSeries(events") && LWBOARD.includes('join(WORLD, "identity", "情绪-历史.jsonl")') && LWBOARD.includes("points: series.points") && LWBOARD.includes("PAD_EMOTION_LABELS") && LWBOARD.includes("labels: PAD_EMOTION_LABELS"))
 good("看板：此刻模块用 PAD 三维图替换短期印象", BOARD.includes('id="pad-chart"') && BOARD.includes('id="pad-range"') && BOARD.includes("padProject") && BOARD.includes("/api/emotion?hours=") && BOARD.includes("renderEmotionSnapshot") && !BOARD.includes('id="now-imps"') && !BOARD.includes("loadNowImps"))
 good("看板：此刻展示背景慢层（文案/状态条刻度/三维虚线）", BOARD.includes('id="now-mood-bg"') && BOARD.includes('id="pad-p-slow"') && BOARD.includes("背景慢层") && BOARD.includes("slowPts") && BOARD.includes("慢层 P/A/D"))
@@ -565,6 +517,19 @@ good("情绪接口：返回当前状态 + 两层三维轨迹点", emo.ok === tru
 
   const cleared = await post("/api/system-prompt", { text: "   " })
   good("系统提示词：清空成功", cleared.ok === true && readFileSync(spFile, "utf8") === "", JSON.stringify(cleared))
+
+  // 看板会话顺序：api → inner（旁路） → home → qq
+  const nowIso = new Date().toISOString()
+  for (const roleKey of ["qq", "home", "inner", "api"]) {
+    writeFileSync(join(root, "status", `${roleKey === "api" ? "api" : roleKey}-${process.pid}.json`), JSON.stringify({
+      role: roleKey, roleKey, pid: process.pid, model: "deepseek/deepseek-flash", updated: nowIso, thinking: "", busy: null,
+    }))
+  }
+  const ov = await get("/api/overview")
+  const order = (ov.sessions || []).map((x) => x.roleKey)
+  good("看板：会话列表把 inner 排在 api 和 home 之间", order.join(",") === "api,inner,home,qq", JSON.stringify(order))
+  const innerSwitch = await post("/api/model", { target: "inner", value: "local" })
+  good("看板：inner 不提供手动切模型（自动跟随触发窗口）", innerSwitch.ok === false && String(innerSwitch.msg).includes("自动跟随"), JSON.stringify(innerSwitch))
 } finally {
   try { child.kill("SIGTERM") } catch { /* ignore */ }
   await sleep(200)

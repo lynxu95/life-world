@@ -417,7 +417,13 @@ function sessions() {
     })
     .filter((s) => s.model)
     .filter((s) => pidAlive(Number(s.pid)) && Date.now() - Date.parse(s.updated || 0) < 90_000)
-    .sort((a, b) => String(a.roleKey).localeCompare(String(b.roleKey)))
+    .sort(compareRoleKeys)
+}
+/** 会话卡片顺序：api → inner（旁路） → home → qq → 其它（cli / group 等） */
+function compareRoleKeys(a, b) {
+  const rank = (k) => ({ api: 0, inner: 1, home: 2, qq: 3 })[k] ?? 9
+  const ra = rank(String(a.roleKey)), rb = rank(String(b.roleKey))
+  return ra !== rb ? ra - rb : String(a.roleKey).localeCompare(String(b.roleKey))
 }
 /** 读 bg/ 下的 job（delegate 与 bg_run 共用）；文件名、日志、退出文件都必须在 bg/ 里 */
 function readBgJobs() {
@@ -566,7 +572,7 @@ function dayView(date) {
   }
   return { diary, chat }
 }
-const LOG_FILES = { qq: "qq-bridge.log", home: "home-rpc.log", debug: "debug.log" }
+const LOG_FILES = { qq: "qq-bridge.log", home: "home-rpc.log", inner: "inner.log", debug: "debug.log" }
 function tail(target, n) {
   const file = join(ROOT, LOG_FILES[target] || LOG_FILES.qq)
   if (!existsSync(file)) return `（没有 ${file}）`
@@ -1107,6 +1113,7 @@ const server = http.createServer(async (req, res) => {
       const target = String(data.target || "")
       const value = String(data.value || "")
       if (!target || !value) return json(res, 400, { ok: false, msg: "缺少 target / value" })
+      if (target === "inner") return json(res, 400, { ok: false, msg: "inner 自动跟随触发窗口的模型，不用手动切换" })
       const c = readJson(CONFIG_FILE, {})
       const m = c.models || {}
       const resolved = value === "local" ? m.local : value === "cloud" ? m.cloud : value
@@ -1166,8 +1173,8 @@ const server = http.createServer(async (req, res) => {
       const data = await body(req)
       const target = String(data.target || "")
       if (!target) return json(res, 400, { ok: false, msg: "缺少 target" })
-      // home 单独重启；qq 与群会话都挂在同一个桥接进程上，重启桥接即可
-      const which = target === "home" ? "home" : (target === "qq" || target.startsWith("group-")) ? "qq" : ""
+      // home / inner 单独重启；qq 与群会话都挂在同一个桥接进程上，重启桥接即可
+      const which = target === "home" ? "home" : target === "inner" ? "inner" : (target === "qq" || target.startsWith("group-")) ? "qq" : ""
       if (!which) return json(res, 400, { ok: false, msg: "这个会话不支持重启" })
       const lwctl = [join(HERE, "lwctl"), join(HERE, "lwctl.mjs")].find((p) => existsSync(p))
       if (!lwctl) return json(res, 500, { ok: false, msg: "找不到 lwctl" })
