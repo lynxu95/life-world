@@ -21,49 +21,77 @@ export function parsePadTag(text) {
   const raw = String(text ?? "")
   const matches = [...raw.matchAll(/<pad\b([^>]*)>/gi)]
   for (let i = matches.length - 1; i >= 0; i--) {
-    const parsed = parseAttrs(matches[i][1])
+    // 支持无引号自闭合 <pad p=0.1 a=0.2 d=0.3/>：属性尾巴可能带 "/"
+    const parsed = parseAttrs(matches[i][1].replace(/\/\s*$/, ""))
     if (parsed) return parsed
   }
   return null
 }
 
-/** 从一条 assistant 文本里提取可展示内容；结构化输出必须以 <inner>/<reply> 开头，普通文本原样返回 */
-export function parseStructuredReply(text) {
-  const raw = String(text ?? "")
-  if (!/^<(?:inner|reply)\b/i.test(raw.trim())) {
-    return { reply: raw.trim(), pad: null, structured: false }
-  }
-  // pad 只认已闭合 <inner> 里的；没有 inner 时只认 <reply> 之前的前缀，避免 reply 里复述的标签被计入
-  const innerBlocks = [...raw.matchAll(/<inner\b[^>]*>([\s\S]*?)<\/inner>/gi)]
-  let pad = null
-  for (let i = innerBlocks.length - 1; i >= 0 && !pad; i--) pad = parsePadTag(innerBlocks[i][1])
-  if (!pad && !/<inner\b/i.test(raw)) {
-    const ri = raw.search(/<reply\b/i)
-    pad = parsePadTag(ri >= 0 ? raw.slice(0, ri) : raw)
-  }
-  const replies = [...raw.matchAll(/<reply\b[^>]*>([\s\S]*?)<\/reply>/gi)]
-  let reply = ""
-  if (replies.length) {
-    reply = replies[replies.length - 1][1]
-  } else if (/<inner\b/i.test(raw)) {
-    // 有 inner 却没有 reply：只有 inner 全部闭合时才取最后一个 </inner> 之后的外部文本；
-    // 只要存在未闭合的 inner（被截断、或重复输出第二段），就返回空，绝不把内心当正文发出去。
-    const opens = (raw.match(/<inner\b/gi) || []).length
-    const closed = [...raw.matchAll(/<\/inner>/gi)]
-    if (closed.length && opens === closed.length) {
-      const last = closed[closed.length - 1]
-      reply = raw.slice((last.index ?? 0) + last[0].length)
-    }
-  } else {
-    reply = raw
-  }
-  reply = reply
+/** 去掉正文里配对的结构标签（inner/pad）；行内未配对的字面提及保留 */
+function cleanReplyText(text) {
+  return String(text ?? "")
     .replace(/<inner\b[^>]*>[\s\S]*?<\/inner>/gi, "")
     .replace(/<pad\b[^>]*>[\s\S]*?<\/pad>/gi, "")
     .replace(/<pad\b[^>]*\/?>/gi, "")
-    .replace(/<\/?reply\b[^>]*>/gi, "")
-    .replace(/<\/?inner\b[^>]*>/gi, "")
     .trim()
+}
+
+/**
+ * 从一条 assistant 文本里提取可展示内容；结构化输出必须以 <inner>/<reply> 开头，普通文本原样返回。
+ * 规则：
+ * - 开头连续的 <inner>…</inner> 是内心（只用于取 pad，绝不展示）；开头 <inner> 未闭合一律返回空，防泄露。
+ * - 有完整 <reply>…</reply> 块时：按顺序收集、逐块清理后换行拼接（桥接按换行拆成多条 QQ 气泡）；空块忽略，全空返回空。
+ * - 没有 reply 块时：用 inner 之后的正文区（多行保留）；若去掉已闭合 inner 后仍出现行首 <inner>（未闭合）→ 返回空防泄露；
+ *   若正文以未闭合的 <reply…> 开头，只剥掉这个开标签。
+ * - 行内字面提到 <inner>/<reply>（例如在讨论标签名）按普通文字保留，不再误判未闭合。
+ */
+export function parseStructuredReply(text) {
+  const raw = String(text ?? "")
+  const trimmed = raw.trim()
+  const startsInner = /^<inner\b/i.test(trimmed)
+  const startsReply = /^<reply\b/i.test(trimmed)
+  if (!startsInner && !startsReply) {
+    return { reply: trimmed, pad: null, structured: false }
+  }
+  let rest = trimmed
+  const innerContents = []
+  const pickPad = () => {
+    for (let i = innerContents.length - 1; i >= 0; i--) {
+      const p = parsePadTag(innerContents[i])
+      if (p) return p
+    }
+    return null
+  }
+  if (startsInner) {
+    // 逐个消费开头的完整 <inner>…</inner>；开头第一个 inner 没闭合 → 安全返回空
+    while (/^\s*<inner\b/i.test(rest)) {
+      const m = rest.match(/^\s*<inner\b[^>]*>([\s\S]*?)<\/inner>/i)
+      if (!m) return { reply: "", pad: pickPad(), structured: true }
+      innerContents.push(m[1])
+      rest = rest.slice(m[0].length)
+    }
+  }
+  // pad 只从已闭合 inner 里取（多个取最后一个合法值）；没有 inner 时只认 <reply> 之前的前缀
+  let pad = pickPad()
+  if (!pad && !innerContents.length) {
+    const ri = rest.search(/<reply\b/i)
+    pad = parsePadTag(ri >= 0 ? rest.slice(0, ri) : rest)
+  }
+  const blocks = [...rest.matchAll(/<reply\b[^>]*>([\s\S]*?)<\/reply>/gi)]
+  let reply = ""
+  if (blocks.length) {
+    // 有完整 reply 块：只取块内内容（忽略块外的任何东西），按顺序换行拼接；空块丢弃，全空则 reply 为空
+    reply = blocks.map((m) => cleanReplyText(m[1])).filter(Boolean).join("\n")
+  } else {
+    // 无完整 reply 块：取 inner 之后的正文区
+    let body = rest.replace(/<inner\b[^>]*>[\s\S]*?<\/inner>/gi, "")
+    // 去掉已闭合 inner 后仍有行首 <inner>（未闭合结构段）→ 安全返回空（保留已解析的 pad）
+    if (/(^|\n)\s*<inner\b/i.test(body)) return { reply: "", pad, structured: true }
+    // 以未闭合 <reply> 开头：只剥掉这个结构开标签，保留后面的正文
+    body = body.replace(/^\s*<reply\b[^>]*>/i, "")
+    reply = cleanReplyText(body)
+  }
   return { reply, pad, structured: true }
 }
 

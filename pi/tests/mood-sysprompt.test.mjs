@@ -44,6 +44,41 @@ good("结构解析：普通文本提到 <inner> 不当作结构化回复", (() =
   const s = "HTML 里的 <inner> 是标签"
   return visibleReply(s) === s && parseStructuredReply(s).structured === false
 })())
+good("结构解析：多个 <reply> 块按顺序换行拼接（多气泡）", (() => {
+  const r = parseStructuredReply('<inner>pad<pad p="0.1" a="0.2" d="0.3">x</pad></inner>\n<reply>一</reply>\n<reply>二</reply>\n<reply>三</reply>')
+  return r.reply === "一\n二\n三" && r.pad?.p === 0.1 && r.pad?.a === 0.2 && r.pad?.d === 0.3 && r.structured === true
+})())
+good("结构解析：正文里字面提到 <inner>/<reply> 不误判未闭合、保留文字", (() => {
+  const a = parseStructuredReply('<inner>思考</inner>\n倒也不全是——写 <inner> 那部分我不觉得累。\n下一行')
+  const b = parseStructuredReply('<inner>x</inner>\n我也提一下 <reply> 这个标签')
+  return a.reply === "倒也不全是——写 <inner> 那部分我不觉得累。\n下一行" && b.reply === "我也提一下 <reply> 这个标签"
+})())
+good("结构解析：行首第二段未闭合 inner 仍安全为空", parseStructuredReply('<inner>secret1</inner>\n<inner>secret2').reply === "" && parseStructuredReply('<inner>a</inner>\n正文\n<inner>secret').reply === "")
+good("结构解析：无 reply 标签时 inner 后多行纯文本全保留", parseStructuredReply('<inner>x</inner>\n第一行\n第二行').reply === "第一行\n第二行")
+good("结构解析：全空/纯空白 reply 块返回空、不外发 <reply> 标签", (() => {
+  const a = parseStructuredReply('<inner>x</inner><reply></reply>')
+  const b = parseStructuredReply('<inner>x</inner><reply>   </reply><reply></reply>')
+  return a.reply === "" && b.reply === "" && !a.reply.includes("<reply") && !b.reply.includes("<reply")
+})())
+good("结构解析：有完整 reply 块时忽略块外第二个已闭合 inner，且保留 pad", (() => {
+  const r = parseStructuredReply('<inner>a<pad p="0.2" a="0.3" d="0.1">x</pad></inner>\n<reply>hi</reply>\n<inner>b</inner>')
+  const r2 = parseStructuredReply('<inner>a</inner>\n正文\n<inner>b</inner>\n<reply>x</reply>')
+  return r.reply === "hi" && r.pad?.p === 0.2 && r.pad?.a === 0.3 && r.pad?.d === 0.1 && r2.reply === "x"
+})())
+good("结构解析：未闭合 <reply> 开头只剥开标签，保留正文", (() => {
+  const a = parseStructuredReply('<inner>x</inner>\n<reply>正文\n第二行')
+  const b = parseStructuredReply('<inner>x</inner>\n<reply> 这个标签')
+  return a.reply === "正文\n第二行" && !a.reply.includes("<reply") && b.reply === "这个标签"
+})())
+good("结构解析：多个已闭合 inner 取最后一个合法 pad；回复内配对 inner 清理", (() => {
+  const r = parseStructuredReply('<inner><pad p="0.1" a="0.1" d="0.1">一</pad></inner><inner><pad p="0.4" a="0.5" d="0.6">二</pad></inner><reply>示例：<inner>思考</inner>正文</reply>')
+  const crlf = parseStructuredReply('<INNER>x</INNER>\r\n<REPLY>第一行</REPLY>\r\n<REPLY>第二行</REPLY>')
+  return r.pad?.p === 0.4 && r.pad?.a === 0.5 && r.pad?.d === 0.6 && r.reply === "示例：正文" && crlf.reply === "第一行\n第二行"
+})())
+good("结构解析：结构路径无引号自闭合 <pad p=... d=.../> 可解析", (() => {
+  const r = parseStructuredReply('<inner>x<pad p=0.1 a=0.2 d=0.3/></inner><reply>hi</reply>')
+  return r.pad?.p === 0.1 && r.pad?.a === 0.2 && r.pad?.d === 0.3 && r.reply === "hi"
+})())
 good("PAD 上报：CLI/home 只认末尾 <pad>，正文完整保留", (() => {
   const r = parsePadOnlyReply('整理完了，三件事都记住了。\n<pad p="0.2" a="0.1" d="-0.1">有点成就感</pad>\n')
   return r.structured === true && r.reply === "整理完了，三件事都记住了。" && r.pad?.p === 0.2 && r.pad?.a === 0.1 && r.pad?.d === -0.1
@@ -345,6 +380,7 @@ good("情绪：不再引用 心情-存档", !EXT.includes("心情-存档") && !L
 good("情绪：结构化输出只在 QQ 私聊启用", EXT.includes('return CHANNEL === "qq" && ROLE !== "group" && !JUDGE'))
 good("情绪：系统提示含 <inner>/<pad>/<reply> 与反较真要求", EXT.includes('"<inner>"') && EXT.includes("<reply>") && EXT.includes("审稿/论辩评分") && EXT.includes("不要默认索要"))
 good("情绪：message_end 只解析结构化 <inner> 里的 pad 并写状态", EXT.includes("parseStructuredReply(messageText(message)).pad") && EXT.includes("handlePadTurn(pad, turnAfterglow)") && EXT.includes("const final = stop !== \"toolUse\" && stop !== \"error\" && stop !== \"aborted\""))
+good("情绪：结构化提示要求多气泡写在同一个 <reply> 内用换行分隔", EXT.includes("多条气泡写在同一个 <reply>…</reply> 里") && EXT.includes("每条最终文本只写一个 <reply> 块") && EXT.includes("不要重复写多个 <reply>"))
 good("情绪：CLI/home 只注入 PAD 上报块，不带聊天结构化", (() => {
   const i = EXT.indexOf("if (!cloudActive) {")
   const j = EXT.indexOf("\n    }", i)
