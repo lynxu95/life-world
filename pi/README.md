@@ -206,9 +206,9 @@ pi          # TUI，已经带 life-world
 
 ### 机密抽屉
 
-切到云端前，扩展会把切换前的对话与工具读到的内容收进 `worlds/default/机密抽屉/`（按天 `${dayOf()}.jsonl`），云端请求只保留当前这条任务；切回本地自动恢复。抽屉按会话隔离（`sessions/<sessionId>.json`），一个会话合上不影响另一个；读不出来按“开着”处理（宁多挡不漏）。
+机密抽屉开启时，切到云端前扩展会把切换前的对话与工具读到的内容收进 `worlds/default/机密抽屉/`（按天 `${dayOf()}.jsonl`），云端请求只保留当前这条任务，切回本地自动恢复；看板关闭机密抽屉总开关（`privacy.drawer=false`）后整套隔离失效，在线/云端与本地一样全量。抽屉按会话隔离（`sessions/<sessionId>.json`），一个会话合上不影响另一个；读不出来按“开着”处理（宁多挡不漏）。
 
-`机密抽屉/用户画像-私密.md` **不预加载**：本地模式只提示位置，需要时自己 `read`；云端模式下整个 `机密抽屉/` 禁止 `read / write / edit / patch / grep / find / ls / bash`，递归翻 world 目录也会拦；碰到会提示切回本地。没配 `models.local` 时抽屉整体停用；看板「扩展功能」页还能用 `privacy.drawer` 一键关掉隔离。
+`机密抽屉/用户画像-私密.md` **不预加载**：本地模式只提示位置，需要时自己 `read`；云端模式下整个 `机密抽屉/` 禁止 `read / write / edit / patch / grep / find / ls / bash`，递归翻 world 目录也会拦；碰到会提示切回本地。没配 `models.local` 时抽屉整体停用；看板「扩展功能」页可用 `privacy.drawer` 关掉整套抽屉（文件夹弱排除 + 切换时上下文标签替换）；它与记忆块、情绪、技能脚本等其它功能无关。
 
 ### 多窗口时间线
 
@@ -269,7 +269,7 @@ lwctl update [--no-restart] [--project] [--branch <分支>]
 lwctl usage [天数]                 # 用量：token / 云端本地 / 切换次数
 ```
 
-原理：每个扩展进程每 5 秒写一份心跳到 `~/.local/share/life-world/status/`；`lwctl` / 看板把命令**追加**到 `control/commands-YYYY-MM-DD.jsonl`（每行一条，唯一 id），目标进程按 `(at, id)` 水位轮询、执行后回执到 `control-acks/<id>-<roleKey>.json`（终端的 roleKey 是 `cli-<pid>`，多开时各窗口互不抢命令）。超过 60 秒的命令只推进水位不执行，重启不会重放；同一秒连发多条也不会互相覆盖。旧版 `control.json` 只做一次性兼容读取。配了本地模型时，切到在线会打开该会话的机密抽屉；没配本地模型（纯云端实例）则不启用抽屉，云端可看全量上下文与记忆块。
+原理：每个扩展进程每 5 秒写一份心跳到 `~/.local/share/life-world/status/`；`lwctl` / 看板把命令**追加**到 `control/commands-YYYY-MM-DD.jsonl`（每行一条，唯一 id），目标进程按 `(at, id)` 水位轮询、执行后回执到 `control-acks/<id>-<roleKey>.json`（终端的 roleKey 是 `cli-<pid>`，多开时各窗口互不抢命令）。超过 60 秒的命令只推进水位不执行，重启不会重放；同一秒连发多条也不会互相覆盖。旧版 `control.json` 只做一次性兼容读取。配了本地模型时，切到在线会打开该会话的机密抽屉（只做文件夹弱排除 + 切换前上下文标签替换，与情绪/记忆块/技能脚本等无关）；没配本地模型则不启用抽屉。记忆块、情绪等其它功能在线=本地，不受抽屉开关影响。
 
 ### 用量统计
 
@@ -310,7 +310,7 @@ lwctl board stop
 
 - 世界目录下 `skills/own/`（自制）和 `skills/downloaded/`（下载）分开放；每个技能一个文件夹，`SKILL.md` 在根上；
 - `skills/INDEX.md` 自动生成；AI 用 `skill_list()` 查索引、`skill_read({ name })` 读正文、`skill_run({ name, script? })` 跑脚本，平时不把列表注入上下文；
-- `skill_run` 只允许跑技能目录内的文件；不给 `script` 就用 `SKILL.md` 的 `run:`；默认 60 秒超时、输出截断 2 万字符；配了本地模型又不在本地时不跑；
+- `skill_run` 只允许跑技能目录内的文件；不给 `script` 就用 `SKILL.md` 的 `run:`；默认 60 秒超时、输出截断 2 万字符；在线/本地都可跑（与机密抽屉无关）；
 - `skill_toggle({ name, enabled })` 停用只是加 `.disabled` 标记，不删文件；
 - 群聊不注册这四个工具；下载的技能会提示先确认内容；
 - 脚本 / 参考 / 素材收在技能文件夹里，放外面的要在 `SKILL.md` 写清绝对路径和原因；`pi/examples/skills/own/时间/` 是示例。

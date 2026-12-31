@@ -79,6 +79,15 @@ good("结构解析：结构路径无引号自闭合 <pad p=... d=.../> 可解析
   const r = parseStructuredReply('<inner>x<pad p=0.1 a=0.2 d=0.3/></inner><reply>hi</reply>')
   return r.pad?.p === 0.1 && r.pad?.a === 0.2 && r.pad?.d === 0.3 && r.reply === "hi"
 })())
+good("结构解析：正文裸 <pad> 字面提及保留（只清带属性标签）", (() => {
+  const r = parseStructuredReply('<inner>x</inner><reply>标签写作 <pad> 结束</reply>')
+  return r.reply.includes("<pad>") && r.reply.includes("结束")
+})())
+good("结构解析：兼容 Markdown 代码围栏包裹的结构化输出", (() => {
+  const fence = String.fromCharCode(96, 96, 96)
+  const r = parseStructuredReply(fence + '\n<inner>x<pad p="0.1" a="0.2" d="0.3">y</pad></inner>\n<reply>正文</reply>\n' + fence)
+  return r.structured === true && r.reply === "正文" && r.pad?.a === 0.2
+})())
 good("PAD 上报：CLI/home 只认末尾 <pad>，正文完整保留", (() => {
   const r = parsePadOnlyReply('整理完了，三件事都记住了。\n<pad p="0.2" a="0.1" d="-0.1">有点成就感</pad>\n')
   return r.structured === true && r.reply === "整理完了，三件事都记住了。" && r.pad?.p === 0.2 && r.pad?.a === 0.1 && r.pad?.d === -0.1
@@ -382,16 +391,15 @@ good("情绪：系统提示含 <inner>/<pad>/<reply> 与反较真要求", EXT.in
 good("情绪：message_end 只解析结构化 <inner> 里的 pad 并写状态", EXT.includes("parseStructuredReply(messageText(message)).pad") && EXT.includes("handlePadTurn(pad, turnAfterglow)") && EXT.includes("const final = stop !== \"toolUse\" && stop !== \"error\" && stop !== \"aborted\""))
 good("情绪：结构化提示要求多气泡写在同一个 <reply> 内用换行分隔", EXT.includes("多条气泡写在同一个 <reply>…</reply> 里") && EXT.includes("每条最终文本只写一个 <reply> 块") && EXT.includes("不要重复写多个 <reply>"))
 good("情绪：CLI/home 只注入 PAD 上报块，不带聊天结构化", (() => {
-  const i = EXT.indexOf("if (!cloudActive) {")
-  const j = EXT.indexOf("\n    }", i)
-  const block = i >= 0 && j > i ? EXT.slice(i, j) : ""
   const pin = EXT.indexOf("function padOnlyPromptBlock(")
   const pj = EXT.indexOf("\n}", pin)
   const padBlock = pin >= 0 && pj > pin ? EXT.slice(pin, pj) : ""
-  return block.includes("structuredChatEnabled()") && block.includes("padOnlyPromptBlock()") && !padBlock.includes("<inner>") && !padBlock.includes("<reply>") && padBlock.includes("<pad") && EXT.includes('ROLE === "cli" || ROLE === "home"')
+  const hasStructured = EXT.includes("if (structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK)) prompt = `${prompt}\\n\\n${structuredPromptBlock()}`")
+  const hasPad = EXT.includes("else if (padOnlyEnabled() && !prompt.includes(PAD_ONLY_MARK)) prompt = `${prompt}\\n\\n${padOnlyPromptBlock()}`")
+  return hasStructured && hasPad && !EXT.includes("if (!cloudActive) {") && !padBlock.includes("<inner>") && !padBlock.includes("<reply>") && padBlock.includes("<pad") && EXT.includes('ROLE === "cli" || ROLE === "home"')
 })())
-good("情绪：CLI/home 输出剥离尾部 pad、解析 pad 并替换最终消息（含 toolUse 只剥不记）", EXT.includes("stripMessageTailPad(message)") && EXT.includes("if (final && !cloudActive) handlePadTurn(stripped.pad, turnAfterglow)") && EXT.includes("if (replacement) return { message: replacement }") && EXT.includes("function assistantVisibleText(") && EXT.includes("function stripMessageTailPad("))
-good("情绪：云端不给状态行/结构化提示/PAD 写入", EXT.includes("stateText(!cloudActive && CHANNEL !== \"group\")") && EXT.includes("if (!cloudActive) {") && EXT.includes("const cloudActive = cloudActiveFor(ctx)") && EXT.includes("if (final && !cloudActive) {"))
+good("情绪：CLI/home 输出剥离尾部 pad、解析 pad 并替换最终消息（含 toolUse 只剥不记）", EXT.includes("stripMessageTailPad(message)") && EXT.includes("if (final) handlePadTurn(stripped.pad, turnAfterglow)") && EXT.includes("if (replacement) return { message: replacement }") && EXT.includes("function assistantVisibleText(") && EXT.includes("function stripMessageTailPad("))
+good("情绪：云端/在线同样注入状态情绪、结构化提示、记忆块并记录 PAD；skill_run 不受云端/抽屉限制", EXT.includes('stateText(CHANNEL !== "group" && ROLE !== "api")') && EXT.includes('if (structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK))') && EXT.includes('handlePadTurn(pad, turnAfterglow)') && EXT.includes('if (final) handlePadTurn(stripped.pad, turnAfterglow)') && !EXT.includes('if (!cloudActive) {') && !EXT.includes('if (final && !cloudActive)') && EXT.includes('wantMemory = !haveBootstrap && CHANNEL !== "group"') && !EXT.includes("cloudPrivateBlocked") && !EXT.includes("云端模式不跑技能脚本") && !EXT.includes('if (o.local && modelIdOf(lastCtx) !== o.local)') && !EXT.includes("function cloudActiveFor") && !EXT.includes("wakeContextAllowed") && EXT.includes('content: "【机密内容，请回家后再看】"'))
 good("情绪：启动同步无状态也生成空展示文档", (() => {
   const i = EXT.indexOf("function syncEmotionDoc(")
   const j = EXT.indexOf("\n}", i)

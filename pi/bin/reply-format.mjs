@@ -33,7 +33,7 @@ function cleanReplyText(text) {
   return String(text ?? "")
     .replace(/<inner\b[^>]*>[\s\S]*?<\/inner>/gi, "")
     .replace(/<pad\b[^>]*>[\s\S]*?<\/pad>/gi, "")
-    .replace(/<pad\b[^>]*\/?>/gi, "")
+    .replace(/<pad\b\s+[^>]*\/?>/gi, "") // 只清带属性的 pad 标签；裸 <pad> 字面提及保留
     .trim()
 }
 
@@ -48,7 +48,11 @@ function cleanReplyText(text) {
  */
 export function parseStructuredReply(text) {
   const raw = String(text ?? "")
-  const trimmed = raw.trim()
+  let trimmed = raw.trim()
+  // 兼容模型把结构化输出包进 Markdown 代码围栏
+  const fenceRe = new RegExp("^" + String.fromCharCode(96, 96, 96) + "[A-Za-z0-9_-]*\\s*\\r?\\n([\\s\\S]*?)\\r?\\n?" + String.fromCharCode(96, 96, 96) + "\\s*$")
+  const fence = trimmed.match(fenceRe)
+  if (fence && /^<(?:inner|reply)\b/i.test(fence[1].trim())) trimmed = fence[1].trim()
   const startsInner = /^<inner\b/i.test(trimmed)
   const startsReply = /^<reply\b/i.test(trimmed)
   if (!startsInner && !startsReply) {

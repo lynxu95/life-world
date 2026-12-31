@@ -1127,16 +1127,6 @@ function isAfterglow(text: string): boolean {
 /** 上次喂过上下文的时间点，避免重复注入 */
 const WAKE_STATE = join(ROOT, ".wake-context.json")
 
-/** 这次唤醒能不能把「其他窗口的原文」喂进来：配了本地模型且当前不在本地时，一律不喂 */
-function wakeContextAllowed(prefer?: string): boolean {
-  const o = config().models
-  if (!o.local) return true // 纯云端部署：本来就没有可切换的本地，抽屉也不启用
-  // 本地保护：锁定时这一轮最后一定在云端跑，跨窗口原文一律不喂
-  if (localLockOn()) return false
-  const cur = lastCtx ? modelIdOf(lastCtx) : ""
-  const actual = prefer === "cloud" ? "cloud" : prefer === "local" ? "local" : (cur === o.local ? "local" : "cloud")
-  return actual === "local"
-}
 
 /** 行首的 [私聊｜…]、行尾的（这是 QQ 私聊：…）都是桥接加的注解，注入前剥掉 */
 function stripChannelNotes(text: string, role: string): string {
@@ -1216,12 +1206,9 @@ function commitWakeContext(nextAt: string): void {
 }
 
 /** 只有 home（总脑）在定时唤醒时补一段其他窗口的动静；返回文本和待提交的水位 */
-function wakeSuffix(prefer?: string): { text: string; nextAt: string | null } {
+function wakeSuffix(_prefer?: string): { text: string; nextAt: string | null } {
   if (ROLE !== "home") return { text: "", nextAt: null }
-  if (!wakeContextAllowed(prefer)) {
-    log("wake context skipped · 当前不是本地模型，不喂其他窗口原文")
-    return { text: "", nextAt: null }
-  }
+  // 跨窗口原文与在线/本地、机密抽屉无关，一律可喂
   const ctx = peekRecentContext()
   if (!ctx || !ctx.text) return { text: "", nextAt: null }
   return { text: `\n\n${ctx.text}`, nextAt: ctx.nextAt }
@@ -1322,13 +1309,6 @@ function stripMessageTailPad(message: any): { pad: any; message: any } {
   const next = content.slice()
   next[lastIdx] = { ...content[lastIdx], text: p.reply }
   return { pad: p.pad, message: { ...message, content: next } }
-}
-/** 当前会话是否走云端（和 before_agent_start 同一口径；云端不参与 PAD 上报） */
-function cloudActiveFor(ctx: any): boolean {
-  try {
-    const o = config().models
-    return !!o.local && modelIdOf(ctx) !== o.local
-  } catch { return false }
 }
 
 function allRecords(): Record_[] {
@@ -5772,8 +5752,8 @@ export default function (pi: ExtensionAPI) {
     }
     // 操作规范：每轮随系统提示词注入（和印象/模型规范同一套），文件改了下轮立即生效；所有通道都带
     if (!prompt.includes(OPS_MARK)) prompt = `${prompt}\n\n${opsBlock()}`
-    // 私密资料：不预加载内容，只告诉它在哪；云端模式明确别碰
-    if (o.local && !prompt.includes(PRIVATE_HINT_MARK)) {
+    // 私密资料：不预加载内容，只告诉它在哪；云端模式明确别碰；群聊不提私密
+    if (o.local && CHANNEL !== "group" && !prompt.includes(PRIVATE_HINT_MARK)) {
       const hint = !drawerEnabled()
         ? `私密资料在 ${DRAWER_DIR}，需要时自己 read（机密抽屉功能关着，云端也能看）。`
         : cloudActive
@@ -5781,26 +5761,26 @@ export default function (pi: ExtensionAPI) {
           : `私密资料在 ${DRAWER_DIR}，需要时自己 read。`
       prompt = `${prompt}\n\n${PRIVATE_HINT_MARK}\n${hint}`
     }
-    if (!cloudActive) {
-      if (structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK)) prompt = `${prompt}\n\n${structuredPromptBlock()}`
-      else if (padOnlyEnabled() && !prompt.includes(PAD_ONLY_MARK)) prompt = `${prompt}\n\n${padOnlyPromptBlock()}`
-    }
+    // 结构化/PAD 上报是回复格式约定，与私密内容无关：云端/在线同样注入
+    if (structuredChatEnabled() && !prompt.includes(STRUCTURED_MARK)) prompt = `${prompt}\n\n${structuredPromptBlock()}`
+    else if (padOnlyEnabled() && !prompt.includes(PAD_ONLY_MARK)) prompt = `${prompt}\n\n${padOnlyPromptBlock()}`
     if (prompt !== original) patch.systemPrompt = prompt
-    // 记忆块每个会话注入一次，且只在能安全给本地看时；云端开局、之后切回本地会补
+    // 记忆块每个会话注入一次：所有非群聊会话都注入（在线/本地一致，与机密抽屉无关）
     const hydrateKey = sessionKey(ctx)
     let haveBootstrap = hydrationDelivered(hydrateKey)
-    // 云端和群聊本来就不注入：不必每轮扫 branch（长会话是 O(n)）
-    if (!haveBootstrap && !cloudActive && CHANNEL !== "group" && sessionHasBootstrap(ctx)) {
+    // 群聊不注入：不必每轮扫 branch（长会话是 O(n)）
+    if (!haveBootstrap && CHANNEL !== "group" && sessionHasBootstrap(ctx)) {
       // 历史里已经有（可能是在中止的回合里落下的）：就地记账，别再重复注入
       haveBootstrap = true
       try { markHydrationDelivered(hydrateKey) } catch { /* ignore */ }
     }
-    const wantMemory = !haveBootstrap && !cloudActive && CHANNEL !== "group"
+    const wantMemory = !haveBootstrap && CHANNEL !== "group"
     // 投递状态等这一轮成功收尾再提交（aborted/报错的下轮会重试）
     pendingHydrationKey = wantMemory ? hydrateKey : null
     const memory = wantMemory ? memoryBlock() : ""
     const timeline = timelineInjection()
-    const content = [stateText(!cloudActive && CHANNEL !== "group"), timeline, memory].filter(Boolean).join("\n\n")
+    // 情绪状态/释放提示、记忆块与结构化上报同口径：非群聊都注入（在线/本地一致）；网关 api 会话没有 mood 工具，不带情绪提示
+    const content = [stateText(CHANNEL !== "group" && ROLE !== "api"), timeline, memory].filter(Boolean).join("\n\n")
     if (content) {
       patch.message = {
         customType: memory ? "life-world-bootstrap" : "life-world-state",
@@ -5997,21 +5977,20 @@ export default function (pi: ExtensionAPI) {
   pi.on("message_end", async (event: any, ctx: any) => {
     const message = event?.message ?? event
     if (message?.role === "user") turnAfterglow = isAfterglow(messageText(message))
-    const cloudActive = cloudActiveFor(ctx)
     let replacement: any = null
     if (message?.role === "assistant") {
       const stop = String(message?.stopReason || "")
       const final = stop !== "toolUse" && stop !== "error" && stop !== "aborted"
       if (structuredChatEnabled()) {
-        if (final && !cloudActive) {
+        if (final) {
           const pad = parseStructuredReply(messageText(message)).pad
           handlePadTurn(pad, turnAfterglow)
         }
       } else if (padOnlyEnabled()) {
         // 任何助手轮（含 toolUse 中间轮）都剥掉尾部 <pad>，避免标签进 TUI/会话/上下文；
-        // 只有正常收尾的最终轮且非云端才计入 PAD 状态/释放轮次
+        // 只有正常收尾的最终轮才计入 PAD 状态/释放轮次（云端/在线同样计入）
         const stripped = stripMessageTailPad(message)
-        if (final && !cloudActive) handlePadTurn(stripped.pad, turnAfterglow)
+        if (final) handlePadTurn(stripped.pad, turnAfterglow)
         if (stripped.pad && stop !== "error" && stop !== "aborted") replacement = stripped.message
       }
       if (final) turnAfterglow = false
@@ -7450,7 +7429,7 @@ export default function (pi: ExtensionAPI) {
     addTool(pi, {
       name: "skill_run",
       label: "Skill run",
-      description: "跑技能目录里的脚本。只能跑技能目录内的文件；不给 script 就用 SKILL.md 的 run:。配了本地模型但当前不在本地时不跑（避免脚本读到私密资料），先切回本地。",
+      description: "跑技能目录里的脚本。只能跑技能目录内的文件；不给 script 就用 SKILL.md 的 run:。在线/本地都可跑（与机密抽屉无关）。",
       parameters: {
         type: "object",
         properties: {
@@ -7463,10 +7442,6 @@ export default function (pi: ExtensionAPI) {
         required: ["name"],
       },
       async execute(_id: string, params: any) {
-        const o = config().models
-        if (o.local && modelIdOf(lastCtx) !== o.local) {
-          return ok("云端模式不跑技能脚本（脚本可能读到私密资料）。要跑请先 switch_model 切回本地。")
-        }
         const s = findSkill(String(params?.name || ""))
         if (!s) {
           const names = scanSkills().map((x) => x.name)
@@ -7556,9 +7531,6 @@ export default function (pi: ExtensionAPI) {
             try { real = realpathSync(raw.startsWith("/") ? raw : resolve(WORLD, raw)) } catch { return ok(`找不到文件：${raw}`) }
             const dirs = [ROOM_DIR, STICKER_DIR, VOICE_DIR, TMP_DIR].map((d) => { try { return realpathSync(d) } catch { return d } })
             if (!dirs.some((d) => real === d || real.startsWith(d + sep))) return ok("只能读 room / 表情包 / 语音 / tmp 里的文件。")
-            let drawer = ""
-            try { drawer = realpathSync(DRAWER_DIR) } catch { /* ignore */ }
-            if (drawer && (real === drawer || real.startsWith(drawer + sep))) return ok("机密抽屉里的东西不走云端感知。")
             const outDir = join(TMP_DIR, `perceive-${Date.now()}`)
             try { mkdirSync(outDir, { recursive: true, mode: 0o700 }) } catch { /* ignore */ }
             tmpDir = outDir

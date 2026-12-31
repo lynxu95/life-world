@@ -150,7 +150,7 @@ worlds/default/skills/
 ```
 
 - `skill_list()` 刷新索引并列出；`skill_read({ name })` 读正文；`skill_run({ name, script?, args? })` 跑脚本；`skill_toggle({ name, enabled })` 启停。
-- `skill_run` 只允许跑技能目录内的文件；云端模式不跑；默认 60 秒超时。
+- `skill_run` 只允许跑技能目录内的文件；在线/本地都可跑（与机密抽屉无关）；默认 60 秒超时。
 - **Python venv**：需要 Python 技能时，可以建一个隔离环境：
 
 ```bash
